@@ -1,0 +1,17 @@
+# Data (keep local; too large for GitHub)
+data/
+*.edf
+*.zip
+# Caches & training artifacts
+cache/
+pipeline_outputs/
+outputs/
+*.pt
+*.joblib
+*.npy
+# Python
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+._*

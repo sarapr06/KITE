@@ -1,0 +1,17 @@
+# Core deep learning
+torch>=2.0.0
+torchvision>=0.15.0
+
+# EDF / signal processing
+mne>=1.5.0
+pyedflib>=0.1.30
+scipy>=1.10.0
+
+# Data + metrics
+numpy>=1.23.0
+pandas>=1.5.0
+scikit-learn>=1.2.0
+
+# Plotting + progress
+matplotlib>=3.6.0
+tqdm>=4.64.0
