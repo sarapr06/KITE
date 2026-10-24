@@ -9,6 +9,7 @@ from typing import List
 
 import numpy as np
 
+from pipeline.cache_io import load_window
 from pipeline.config import CONFIG, Config
 
 
@@ -53,7 +54,8 @@ class SpectrogramDataset:
         import torch.nn.functional as F
 
         row = self.rows[idx]
-        spec = np.load(row["npy_path"]).astype(np.float32)
+        spec = load_window(row).astype(np.float32)
+        spec = np.nan_to_num(spec, nan=0.0, posinf=1.0, neginf=0.0)
         label = int(row["label"])
         tensor = torch.from_numpy(spec).unsqueeze(0).unsqueeze(0)
         h, w = self.cfg.image.image_size

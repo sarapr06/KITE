@@ -10,7 +10,14 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
-MANIFEST_COLUMNS = ["patient_id", "label", "event_type", "npy_path"]
+MANIFEST_COLUMNS = [
+    "patient_id",
+    "label",
+    "event_type",
+    "npy_path",
+    "store_path",
+    "store_index",
+]
 
 
 def set_seed(seed: int = 42) -> None:
@@ -43,7 +50,7 @@ def get_logger(name: str = "kite", level: int = logging.INFO) -> logging.Logger:
     return logger
 
 
-_PID_RE = re.compile(r"(shhs2-\d+)", re.IGNORECASE)
+_PID_RE = re.compile(r"(shhs[12]-\d+)", re.IGNORECASE)
 
 
 def parse_patient_id(filename: str) -> str:
@@ -51,6 +58,12 @@ def parse_patient_id(filename: str) -> str:
     if not match:
         raise ValueError(f"Could not parse patient id from '{filename}'")
     return match.group(1).lower()
+
+
+def subject_key(patient_id: str) -> str:
+    """Visit-agnostic subject id: shhs1-200001 and shhs2-200001 -> 200001."""
+    match = re.search(r"(\d+)$", str(patient_id))
+    return match.group(1) if match else str(patient_id).lower()
 
 
 def split_patients(

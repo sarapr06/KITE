@@ -62,9 +62,66 @@ def apply_filters(
     return sosfiltfilt(sos_bp, signal).astype(np.float32)
 
 
+def read_edf_header(edf_path):
+    """Minimal EDF header: labels, samples per record, scaling, record layout."""
+    with open(edf_path, "rb") as fh:
+        hdr = fh.read(256)
+        ns = int(hdr[252:256].decode().strip())
+        sh = fh.read(ns * 256)
+
+    def col(off: int, width: int, cast=str):
+        return [cast(sh[off * ns + i * width: off * ns + (i + 1) * width].decode("latin-1").strip())
+                for i in range(ns)]
+
+    return {
+        "n_records": int(hdr[236:244].decode().strip()),
+        "record_sec": float(hdr[244:252].decode().strip()),
+        "header_bytes": 256 + ns * 256,
+        "labels": col(0, 16),
+        "pmin": col(104, 8, float), "pmax": col(112, 8, float),
+        "dmin": col(120, 8, float), "dmax": col(128, 8, float),
+        "nsamp": col(216, 8, int),
+    }
+
+
+def read_channel_fast(edf_path, label: str, header=None) -> Tuple[np.ndarray, float]:
+    """One channel via a single sequential read.
+
+    pyedflib's readSignal fetches a channel record by record (~40,000 small
+    reads per night), which took ~3 s per file over USB; this takes ~0.1 s and
+    returns bit-identical physical values (checked against pyedflib).
+    """
+    h = header or read_edf_header(edf_path)
+    ch = h["labels"].index(label)
+    total = sum(h["nsamp"])
+    with open(edf_path, "rb") as fh:
+        fh.seek(h["header_bytes"])
+        data = np.fromfile(fh, dtype="<i2", count=h["n_records"] * total)
+    n_rec = data.size // total
+    off = sum(h["nsamp"][:ch])
+    dig = data[: n_rec * total].reshape(n_rec, total)[:, off:off + h["nsamp"][ch]].reshape(-1).astype(np.float64)
+    gain = (h["pmax"][ch] - h["pmin"][ch]) / (h["dmax"][ch] - h["dmin"][ch])
+    offset = h["pmax"][ch] / gain - h["dmax"][ch]
+    return gain * (dig + offset), h["nsamp"][ch] / h["record_sec"]
+
+
+def _read_channels_fast(edf_path, needed: Dict[str, Sequence[str]]) -> Dict[str, Tuple[np.ndarray, float]]:
+    h = read_edf_header(edf_path)
+    out: Dict[str, Tuple[np.ndarray, float]] = {}
+    for key, candidates in needed.items():
+        ch = find_channel(h["labels"], candidates)
+        if ch is not None:
+            out[key] = read_channel_fast(edf_path, ch, h)
+    return out
+
+
 def _read_channels_pyedflib(
     edf_path, needed: Dict[str, Sequence[str]]
 ) -> Dict[str, Tuple[np.ndarray, float]]:
+    try:
+        return _read_channels_fast(edf_path, needed)
+    except Exception as exc:  # unusual header: fall back to pyedflib
+        LOG.debug("fast EDF read failed for %s (%s); using pyedflib", edf_path, exc)
     import pyedflib
 
     reader = pyedflib.EdfReader(str(edf_path))

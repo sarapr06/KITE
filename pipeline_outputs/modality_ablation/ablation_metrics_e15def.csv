@@ -1,0 +1,17 @@
+config,channels,patients,slice,auc,lo,hi,n_pos,n_neg
+emg,chin_emg,395,all windows (plain ROC-AUC),0.572629272062398,0.5637648592223152,0.5824108894901747,14717,14717
+emg,chin_emg,395,consolidated vs consolidated,0.5598988009400399,0.5473033707830318,0.5721364220939608,7231,10770
+emg,chin_emg,395,"strictest: consolidated, no event in previous 120 s",0.5386146678015709,0.521041560330223,0.5544701775735755,2366,10770
+emg,chin_emg,395,arousal-preceded positives vs consolidated negatives,0.72117152399004,0.7051010880691014,0.7391048140294753,3270,10770
+resp,airflow+thorax+abdomen,395,all windows (plain ROC-AUC),0.6369650136668996,0.6240296456701452,0.6504693517244512,14717,14717
+resp,airflow+thorax+abdomen,395,consolidated vs consolidated,0.6171065638810079,0.6014171409785998,0.6321476847734974,7231,10770
+resp,airflow+thorax+abdomen,395,"strictest: consolidated, no event in previous 120 s",0.590420747124998,0.5721381758240671,0.6091773334927175,2366,10770
+resp,airflow+thorax+abdomen,395,arousal-preceded positives vs consolidated negatives,0.7777985393241844,0.7604337076909126,0.7962618891076186,3270,10770
+emg_resp,chin_emg+airflow+thorax+abdomen,395,all windows (plain ROC-AUC),0.6443019190965843,0.6322172999003619,0.6567940877791504,14717,14717
+emg_resp,chin_emg+airflow+thorax+abdomen,395,consolidated vs consolidated,0.6253896895920098,0.6105555763891739,0.6403883157444102,7231,10770
+emg_resp,chin_emg+airflow+thorax+abdomen,395,"strictest: consolidated, no event in previous 120 s",0.5957294205692273,0.577083317431444,0.6148148016299714,2366,10770
+emg_resp,chin_emg+airflow+thorax+abdomen,395,arousal-preceded positives vs consolidated negatives,0.8046274939331775,0.7892967303480923,0.8204910465911543,3270,10770
+all,chin_emg+airflow+thorax+abdomen+spo2+ecg+eeg,395,all windows (plain ROC-AUC),0.7116846353020336,0.7019532007852596,0.7218184277080354,14717,14717
+all,chin_emg+airflow+thorax+abdomen+spo2+ecg+eeg,395,consolidated vs consolidated,0.7027238988894176,0.6889539382208161,0.714767464523767,7231,10770
+all,chin_emg+airflow+thorax+abdomen+spo2+ecg+eeg,395,"strictest: consolidated, no event in previous 120 s",0.6463648929237664,0.62894237056776,0.6630118555666027,2366,10770
+all,chin_emg+airflow+thorax+abdomen+spo2+ecg+eeg,395,arousal-preceded positives vs consolidated negatives,0.8837049737988699,0.8720245333723053,0.8945220937819446,3270,10770

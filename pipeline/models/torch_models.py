@@ -53,12 +53,21 @@ def build_efficientnet(cfg: Config = CONFIG) -> nn.Module:
 
 
 def build_vgg16(cfg: Config = CONFIG) -> nn.Module:
-    """Rank 4 — VGG-16 (BSPC 2022)."""
+    """Rank 4 — VGG-16 (BSPC 2022).
+
+    Uses AdaptiveAvgPool2d(1,1) instead of the default (7,7) so small
+    spectrogram inputs (e.g. 64x64) work on MPS, which requires adaptive-pool
+    output sizes to divide the feature-map size.
+    """
     weights = models.VGG16_Weights.IMAGENET1K_V1 if cfg.image.pretrained else None
     net = models.vgg16(weights=weights)
     net.features[0] = _adapt_first_conv(net.features[0], cfg.image.in_channels)
-    in_features = net.classifier[-1].in_features
-    net.classifier[-1] = nn.Linear(in_features, 1)
+    net.avgpool = nn.AdaptiveAvgPool2d((1, 1))
+    net.classifier = nn.Sequential(
+        nn.Flatten(),
+        nn.Dropout(p=cfg.image.dropout),
+        nn.Linear(512, 1),
+    )
     return net
 
 

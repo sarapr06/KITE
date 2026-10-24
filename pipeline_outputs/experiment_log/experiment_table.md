@@ -1,0 +1,240 @@
+# Experiment log — chin-EMG pre-apnea
+
+One row per analysis. Numbers are read from the files named in `source`.
+v2 rows are marked bug-affected when they use the six problems in
+`pipeline_outputs/pi_packet_corrected/README_ERRATA.md`.
+ROC-AUC is the preferred headline. v2 sensitivity was locked at 90% on the test set, so those operating-point metrics are not.
+
+| id | date | question | result | status |
+|---|---|---|---|---|
+| E01 | 2026-09-16 | Can published chin-EMG architectures detect the 60 s before apnea/hypopnea on SHHS2? | Best by the then-used ranking: VGG-16 PR-AUC 0.788, ROC-AUC 0.770, specificity 45.9% at sensitivity 90.0% (n=18368). | bug-affected |
+| E02 | 2026-09-19 | Does a shorter pre-apnea window (5-20 s) beat 60 s, on SHHS1, SHHS2, and pooled? | 10 s ROC-AUC: SHHS1 EfficientNet 0.651; SHHS2 VGG-16 0.739. Best adjusted PR-AUC on SHHS2 is VGG-16 at 20 s (0.599). | bug-affected (test-set threshold, hash() negatives, stage imbalance, dropped positives) |
+| E03 | 2026-07-26 | Does the Rehman-style RBF SVM add anything over the random forest on the same MU-proxy features? | At 60 s, SVM PR-AUC 0.749 versus RF PR-AUC 0.749 (delta -0.001). At 5-20 s, SVM stays within about +0.01 raw PR-AUC of RF. | bug-affected (same v2 evaluation) |
+| E04 | 2026-10-05 | Are v2 positives and negatives in the same sleep stages? | SHHS1 negatives 38.6% wake versus positives 22.2% wake and 23.7% REM. SHHS2 negatives 57.7% wake. | current diagnosis of the v2 design |
+| E05 | 2026-10-04 | How much of the v2 AUC is just sleep stage, RMS, or sEMG features? | Stage only: SHHS1 0.717 [0.708-0.726], SHHS2 0.851 [0.843-0.858]. Best chin-EMG CNN on the same cached negatives is lower (SHHS1 EfficientNet 0.655 [0.646-0.665]; SHHS2 MobileNet 0.739 [0.727-0.751]). RMS only on SHHS1 0.515 [0.503-0.528]; sEMG features on SHHS1 0.603 [0.593-0.614]. Stage-matched AUC of the stage-only model is 0.500 by construction. | current negative control |
+| E06 | 2026-10-05 | What is v2 CNN AUC if negatives are sleep-only or stage-matched? | SHHS2 MobileNetV2: cached 0.739 [0.727-0.751] to stage-matched 0.591 [0.577-0.605]. SHHS1 EfficientNet-B0: cached 0.655 [0.646-0.665] to stage-matched 0.630 [0.619-0.640]. | current re-score of v2 weights |
+| E07 | 2026-10-04 | Among stage-matched windows, is the v2 score driven by arousals or by quiet sleep? | SHHS1 EfficientNet, arousal-preceded vs consolidated: 0.739 [0.725-0.754]. Isolated consolidated vs consolidated: 0.554 [0.544-0.564]. | current |
+| E08 | 2026-10-04 | Is there a chin-EMG rise in the 90 s before an isolated respiratory event? | Consolidated sleep (51.0% of isolated events): level in the last 10 s 0.08 dB, change versus -90..-60 s -0.09 dB (-0.10 to -0.08). Arousal in the previous 20 s (21.5%): level 3.97 dB, change 1.71 dB (1.65 to 1.79). | current physiology result |
+| E09 | 2026-10-04 | How large is the pre-event EMG change for isolated events versus events still in the previous-event tail? | SHHS1 isolated events (no event in the previous 120 s): change 0.08 dB (0.06 to 0.10), 54.5% of patients rising. | current |
+| E10 | 2026-10-04 | Is the pre-event EMG effect the same across patients? | SHHS1 N2, all severities: pooled 1.343 dB [1.292 to 1.395], I-squared 84.0%, prediction interval -1.535 to 4.221 dB (4847 patients). | current |
+| E11 | 2026-10-04 | Does a patient's pre-event EMG shift repeat from SHHS1 to SHHS2? | Pre-event shift: rho 0.143, ICC 0.097 (n=1683). AHI ICC 0.598 on the same pairs. | current |
+| E12 | 2026-10-05 | Do CNN architectures differ once the evaluation is corrected? | Table has 90 pairwise rows. After the v3 retrain, 10 s CNN ROC-AUCs span only 0.593-0.618 (E14). | current supporting analysis |
+| E13 | 2026-10-05 | What should replace the September PI packet? | Errata replaces pi_packet/ numbers. Stage-only AUC exceeds the best chin-EMG model on v2 windows (E05), and stage-matched AUC falls to about 0.59-0.63 (E06). | current corrected report of the v2 checkpoints |
+| E14 | 2026-10-09 | If sampling is sleep-only, 1:1 stage-matched, and free of the recent event, can chin EMG still detect pre-apnea? | 10 s CNNs 0.593-0.618; RF 0.570-0.581. SHHS1 MobileNet 0.614 [0.607-0.620]; SHHS2 MobileNet 0.611 [0.602-0.621]; SHHS2 RF 0.570 [0.562-0.579]. | current primary model result |
+| E15 | 2026-10-09 | Inside the v3 test set, which positives are still easy? | SHHS1: 22.9% of v3 positives follow an arousal (SHHS2 22.2%). Arousal-preceded versus consolidated negatives: SHHS1 EfficientNet 0.793 [0.784-0.803]; SHHS2 MobileNet 0.770 [0.755-0.785]. Strictest test: SHHS1 EfficientNet 0.565 [0.554-0.577]; SHHS2 MobileNet 0.560 [0.544-0.578]. | current |
+| E16 | 2026-10-18 | Can chin EMG alone predict sleep stage on 30 s epochs? | 5-class kappa: SHHS1 0.238 [0.229-0.245], SHHS2 0.269 [0.258-0.281], pooled 0.240 [0.233-0.247]. SHHS2 per-class F1: W 0.757, REM 0.328, N3 0.308, N2 0.125, N1 0.088. 3-class kappa: SHHS1 0.358 [0.347-0.368], SHHS2 0.357 [0.343-0.370]. | current stand-alone finding |
+| E17 | 2026-10-18 | Do putative motor-unit features from one chin-EMG channel detect pre-apnea on the v3 windows? | 10 s: 1.8% of 3786 windows had a source (median best silhouette 0.292, p90 0.443); test ROC-AUC 0.504 [0.500-0.509]. 30 s: 0.8% of 3236 windows; test ROC-AUC 0.500 [0.500-0.500]. Strictest and arousal slices stay at 0.50-0.51. | current pilot |
+| E18 | 2026-10-18 | What else can a single SHHS chin-EMG channel measure, besides the pre-apnea label? | Supportable: REM atonia, wake tone, large bursts. Not supportable as a pre-apnea feature once stage is matched. Not supportable from this lead: heart rate, snoring as a respiratory measure, bruxism criteria, motor-unit decomposition. | current |
+| E19 | 2026-10-19 | Do breathing, oxygen, heart, or brain signals add a pre-apnea warning beyond chin EMG? | All windows: chin 0.573 [0.563-0.582], breathing 0.637 [0.623-0.649], chin+breathing 0.644 [0.631-0.655], all signals 0.712 [0.700-0.722]; Wang 90 s 0.722 [0.708-0.735]. Strictest at onset: chin 0.539 [0.521-0.554], breathing 0.590 [0.572-0.609], chin+breathing 0.596 [0.577-0.615], all 0.646 [0.629-0.663]. Strictest 5 s before onset: chin 0.534 [0.516-0.551], breathing 0.554 [0.534-0.572], chin+breathing 0.554 [0.535-0.573], all 0.616 [0.599-0.632] (matched-event change: chin -0.003, breathing -0.036, all -0.029). | current comparison, re-evaluated 2026-10-24 |
+| E20 | 2026-10-24 | Does the v3 result survive if the 10 s window ends before the scored onset (5 s; sweep 1-10 s)? | At 5 s, as tested: all windows SHHS1 -0.011 to -0.005, SHHS2 -0.033 to -0.019, combined -0.020 to -0.012; strictest SHHS1 -0.014 to -0.011, SHHS2 -0.033 to -0.020, combined -0.024 to -0.016. Same events, strictest: SHHS1 -0.012 to -0.007, SHHS2 -0.030 to -0.018, combined -0.023 to -0.015 (combined Holm p < 0.001 for every CNN); same events, all windows on SHHS1 -0.004 to +0.002. Sweep, strictest: -0.022 to -0.005 at 1 s, -0.038 to -0.016 at 10 s; CNN AUC at 10 s 0.525-0.550. RF all windows at 5 s +0.001 to +0.011. | current |
+
+## Full rows
+
+### E01 — Can published chin-EMG architectures detect the 60 s before apnea/hypopnea on SHHS2?
+
+- **Date:** 2026-09-16
+- **What was done:** SHHS2; 60 s; v2 sampling (all positives, at most 20 negatives/patient); EfficientNet, MobileNet, VGG-16, ResNet-50, DCNN, RF MU-proxy. SVM was fit on SHHS2 only (E03).
+- **Evaluation:** Patient-level split. Threshold set on the test labels for 90% sensitivity. ROC-AUC and PR-AUC reported alongside accuracy.
+- **Result:** Best by the then-used ranking: VGG-16 PR-AUC 0.788, ROC-AUC 0.770, specificity 45.9% at sensitivity 90.0% (n=18368).
+- **Why we got this result:** The operating point was tuned on the test set, so sensitivity, specificity, accuracy, and F2 are optimistic. ROC-AUC is not moved by that threshold, but the negatives are wake-heavy and partly post-event, so the AUC is not a pure pre-apnea signal.
+- **Status:** bug-affected. Threshold metrics are superseded by the corrected re-score in pi_packet_corrected. ROC-AUC remains stage-confounded (E04-E06).
+- **Source:** `pipeline/train.py; pipeline/evaluate.py; pipeline_outputs/comparison_readable.csv; pipeline_outputs/pi_packet_corrected/README_ERRATA.md`
+
+### E02 — Does a shorter pre-apnea window (5-20 s) beat 60 s, on SHHS1, SHHS2, and pooled?
+
+- **Date:** 2026-09-19
+- **What was done:** SHHS1, SHHS2, and pooled; windows 5/10/15/20/60 s; v2 sampling; same chin-EMG model set (SVM only on SHHS2).
+- **Evaluation:** Patient-level splits per cohort. Same test-set 90% sensitivity threshold. Models ranked by chance-adjusted PR-AUC.
+- **Result:** 10 s ROC-AUC: SHHS1 EfficientNet 0.651; SHHS2 VGG-16 0.739. Best adjusted PR-AUC on SHHS2 is VGG-16 at 20 s (0.599).
+- **Why we got this result:** Shorter windows look better on raw PR-AUC largely because the test set is more positive (chance baseline about 0.83-0.89 at 5-10 s versus about 0.57 at 60 s). Adjusted PR-AUC still favors mid windows on SHHS2, but that ranking is not stage-controlled.
+- **Status:** bug-affected (test-set threshold, hash() negatives, stage imbalance, dropped positives). Heatmap of these runs: pi_packet_corrected/figures/fig_auc_heatmap.png. Corrected design is E14.
+- **Source:** `pipeline_outputs/emg_chin/all_results.csv; pipeline_outputs/comparison_by_window.csv; pipeline_outputs/fig_emg_accuracy_by_window.png`
+
+### E03 — Does the Rehman-style RBF SVM add anything over the random forest on the same MU-proxy features?
+
+- **Date:** 2026-07-26
+- **What was done:** SHHS2 only; 5/10/15/20/60 s; v2; svm_mu versus rf_mu. Features are SEMG proxies, not motor-unit decomposition.
+- **Evaluation:** Same patient split and test-tuned 90% sensitivity threshold as E02.
+- **Result:** At 60 s, SVM PR-AUC 0.749 versus RF PR-AUC 0.749 (delta -0.001). At 5-20 s, SVM stays within about +0.01 raw PR-AUC of RF.
+- **Why we got this result:** Same features and nearly the same ranking. SHHS2 60 s SVM training took about 59 minutes (16:56 to 17:55 on 2026-07-26). Not repeated on SHHS1 or the pooled set.
+- **Status:** bug-affected (same v2 evaluation). Decision stands: keep RF and leave SVM out of the main table. Separate sheet: pipeline_outputs/pi_packet/SVM_SHHS2_only_justification.csv.
+- **Source:** `pipeline_outputs/svm_mu/report.json; pipeline_outputs/w5s/svm_mu/report.json; pipeline_outputs/w10s/svm_mu/report.json; pipeline_outputs/w15s/svm_mu/report.json; pipeline_outputs/w20s/svm_mu/report.json; pipeline_outputs/pi_packet/SVM_SHHS2_only_justification.csv`
+
+### E04 — Are v2 positives and negatives in the same sleep stages?
+
+- **Date:** 2026-10-05
+- **What was done:** Stage labels of the cached v2 windows, SHHS1 and SHHS2.
+- **Evaluation:** Descriptive mix of W/N1/N2/N3/REM. Not a trained model.
+- **Result:** SHHS1 negatives 38.6% wake versus positives 22.2% wake and 23.7% REM. SHHS2 negatives 57.7% wake.
+- **Why we got this result:** Event-free windows were allowed in wake and were N3-heavy; pre-event windows are REM-heavy. A stage classifier can separate the classes without any pre-apnea physiology.
+- **Status:** current diagnosis of the v2 design. Motivates E05 and the v3 sampler.
+- **Source:** `analysis/eval_models.py; pipeline_outputs/paper_analysis/tables/results/stage_mix_v2_windows.csv`
+
+### E05 — How much of the v2 AUC is just sleep stage, RMS, or sEMG features?
+
+- **Date:** 2026-10-04
+- **What was done:** Logistic regression on the 10 s v2 windows: stage only, RMS only, 33 sEMG features, and features plus stage. SHHS1 and SHHS2.
+- **Evaluation:** Fit on validation patients, tested on held-out patients. Patient-bootstrap 95% CI. Stage-matched AUC also reported.
+- **Result:** Stage only: SHHS1 0.717 [0.708-0.726], SHHS2 0.851 [0.843-0.858]. Best chin-EMG CNN on the same cached negatives is lower (SHHS1 EfficientNet 0.655 [0.646-0.665]; SHHS2 MobileNet 0.739 [0.727-0.751]). RMS only on SHHS1 0.515 [0.503-0.528]; sEMG features on SHHS1 0.603 [0.593-0.614]. Stage-matched AUC of the stage-only model is 0.500 by construction.
+- **Why we got this result:** Under v2 sampling the label is largely which stage the window came from. EMG features add less than stage.
+- **Status:** current negative control. The stage-matched model result is E14.
+- **Source:** `analysis/baselines.py; pipeline_outputs/paper_analysis/tables/results/baselines_negative_control.csv; pipeline_outputs/pi_packet_corrected/baselines_negative_control.csv`
+
+### E06 — What is v2 CNN AUC if negatives are sleep-only or stage-matched?
+
+- **Date:** 2026-10-05
+- **What was done:** Same v2 checkpoints, 10 s, rescored on reproduced negatives: original cache, protocol replay, wake-only, sleep-only, stage-matched, and stage-matched with v3-like positives.
+- **Evaluation:** Patient-level bootstrap CI. Models not retrained.
+- **Result:** SHHS2 MobileNetV2: cached 0.739 [0.727-0.751] to stage-matched 0.591 [0.577-0.605]. SHHS1 EfficientNet-B0: cached 0.655 [0.646-0.665] to stage-matched 0.630 [0.619-0.640].
+- **Why we got this result:** Most of the v2 AUC was the wake/REM imbalance. Matching stage drops AUC to about 0.59-0.63 before any retrain.
+- **Status:** current re-score of v2 weights. Primary result after retraining is E14.
+- **Source:** `analysis/infer_eval_stage.py; analysis/eval_models.py; pipeline_outputs/paper_analysis/tables/results/stage_controlled_auc.csv`
+
+### E07 — Among stage-matched windows, is the v2 score driven by arousals or by quiet sleep?
+
+- **Date:** 2026-10-04
+- **What was done:** v2 models, 10 s, stage-matched sleep negatives, positives split by pre-event context.
+- **Evaluation:** Patient-bootstrap AUC.
+- **Result:** SHHS1 EfficientNet, arousal-preceded vs consolidated: 0.739 [0.725-0.754]. Isolated consolidated vs consolidated: 0.554 [0.544-0.564].
+- **Why we got this result:** The remaining separation is mostly windows that follow an arousal. Isolated events in consolidated sleep are close to chance.
+- **Status:** current. Repeated on the v3 test set in E15.
+- **Source:** `analysis/context_auc.py; pipeline_outputs/paper_analysis/tables/results/context_stage_matched_auc.csv`
+
+### E08 — Is there a chin-EMG rise in the 90 s before an isolated respiratory event?
+
+- **Date:** 2026-10-04
+- **What was done:** Event-locked RMS on isolated events, split by arousal, wake, consolidated sleep, and late arousal-or-wake.
+- **Evaluation:** Wilcoxon on the within-patient median change, Holm-adjusted.
+- **Result:** Consolidated sleep (51.0% of isolated events): level in the last 10 s 0.08 dB, change versus -90..-60 s -0.09 dB (-0.10 to -0.08). Arousal in the previous 20 s (21.5%): level 3.97 dB, change 1.71 dB (1.65 to 1.79).
+- **Why we got this result:** In consolidated sleep the chin EMG before an event looks like event-free sleep. The rise is the arousal or wake burst.
+- **Status:** current physiology result.
+- **Source:** `analysis/fig_physiology.py; analysis/pre_event_context.py; pipeline_outputs/paper_analysis/tables/physiology/table_isolated_events_by_context.csv`
+
+### E09 — How large is the pre-event EMG change for isolated events versus events still in the previous-event tail?
+
+- **Date:** 2026-10-04
+- **What was done:** SHHS1 and SHHS2; RMS change from -90..-60 s to -10..0 s, by isolation rule and event type.
+- **Evaluation:** Patient-level medians, Wilcoxon, Holm.
+- **Result:** SHHS1 isolated events (no event in the previous 120 s): change 0.08 dB (0.06 to 0.10), 54.5% of patients rising.
+- **Why we got this result:** A +0.08 dB shift is negligible next to the multi-dB arousal-related changes in E08. It is detectable because the patient count is in the thousands.
+- **Status:** current.
+- **Source:** `pipeline_outputs/paper_analysis/tables/physiology/table_pre_event_trend.csv`
+
+### E10 — Is the pre-event EMG effect the same across patients?
+
+- **Date:** 2026-10-04
+- **What was done:** Random-effects meta-analysis of the per-patient stage-matched pre-event effect, by cohort, stage, and AHI severity.
+- **Evaluation:** DerSimonian-Laird; tau, I-squared, 95% prediction interval.
+- **Result:** SHHS1 N2, all severities: pooled 1.343 dB [1.292 to 1.395], I-squared 84.0%, prediction interval -1.535 to 4.221 dB (4847 patients).
+- **Why we got this result:** The mean is positive, but patients disagree (I-squared about 84%, prediction interval crosses zero). There is no single pre-event pattern.
+- **Status:** current.
+- **Source:** `analysis/fig_patients.py; pipeline_outputs/paper_analysis/tables/patients/table_meta_analysis_pre_event_effect.csv`
+
+### E11 — Does a patient's pre-event EMG shift repeat from SHHS1 to SHHS2?
+
+- **Date:** 2026-10-04
+- **What was done:** Paired visits; AHI, event-free RMS, pre-event shift, and post-event level.
+- **Evaluation:** Spearman rho and ICC(3,1).
+- **Result:** Pre-event shift: rho 0.143, ICC 0.097 (n=1683). AHI ICC 0.598 on the same pairs.
+- **Why we got this result:** The shift is not a stable person-level trait (ICC about 0.10), unlike AHI.
+- **Status:** current.
+- **Source:** `analysis/fig_patients.py; pipeline_outputs/paper_analysis/tables/patients/table_test_retest.csv`
+
+### E12 — Do CNN architectures differ once the evaluation is corrected?
+
+- **Date:** 2026-10-05
+- **What was done:** Pairwise patient-bootstrap differences of ROC-AUC among the v2 CNNs after corrected scoring.
+- **Evaluation:** Paired patient bootstrap. Full grid in pairwise_cnn_auc_differences.csv.
+- **Result:** Table has 90 pairwise rows. After the v3 retrain, 10 s CNN ROC-AUCs span only 0.593-0.618 (E14).
+- **Why we got this result:** The spectrogram CNN family is not the limiting factor. The label and the signal are.
+- **Status:** current supporting analysis. Heatmap: pi_packet_corrected/figures/fig_auc_heatmap.png.
+- **Source:** `analysis/eval_models.py; pipeline_outputs/paper_analysis/tables/results/pairwise_cnn_auc_differences.csv; pipeline_outputs/pi_packet_corrected/figures/fig_auc_heatmap.png`
+
+### E13 — What should replace the September PI packet?
+
+- **Date:** 2026-10-05
+- **What was done:** Corrected packet: validation-chosen threshold, patient-bootstrap CIs, within-patient AUC, stage-controlled scenarios, baselines, and context physiology. Checkpoints not retrained.
+- **Evaluation:** Six v2 bugs are listed in README_ERRATA.md.
+- **Result:** Errata replaces pi_packet/ numbers. Stage-only AUC exceeds the best chin-EMG model on v2 windows (E05), and stage-matched AUC falls to about 0.59-0.63 (E06).
+- **Why we got this result:** The original packet ranked models by a test-tuned sensitivity and by accuracy on a stage-imbalanced set.
+- **Status:** current corrected report of the v2 checkpoints. Primary model result after retraining is E14.
+- **Source:** `analysis/pi_packet_corrected.py; pipeline_outputs/pi_packet_corrected/README_ERRATA.md`
+
+### E14 — If sampling is sleep-only, 1:1 stage-matched, and free of the recent event, can chin EMG still detect pre-apnea?
+
+- **Date:** 2026-10-09
+- **What was done:** v3 retrain. SHHS1, SHHS2, and pooled. 10 s for all models; 20 s for EfficientNet and RF on SHHS1 and SHHS2. Obstructive and mixed apneas and hypopneas (central apneas excluded), at least 15 s event-free, at most 40 pairs per patient. Models: EfficientNet, MobileNet, VGG-16, ResNet-50, DCNN, RF MU-proxy.
+- **Evaluation:** Patient-level v3 split. Threshold from validation. ROC-AUC with person-level bootstrap CI (B=1000; both visits of a person resampled together) and within-patient AUC.
+- **Result:** 10 s CNNs 0.593-0.618; RF 0.570-0.581. SHHS1 MobileNet 0.614 [0.607-0.620]; SHHS2 MobileNet 0.611 [0.602-0.621]; SHHS2 RF 0.570 [0.562-0.579].
+- **Why we got this result:** Removing the stage confound and the post-event tail removes the v2 AUC. Architectures still cluster; none is a useful pre-apnea detector.
+- **Status:** current primary model result. Re-evaluated 2026-10-24 with the person-level bootstrap (combined CIs slightly wider; estimates unchanged).
+- **Source:** `scripts/run_v3_sweep.py; analysis/v3_scores.py; pipeline_outputs/paper_analysis/tables/results/v3_metrics.csv; pipeline_outputs/v3/`
+
+### E15 — Inside the v3 test set, which positives are still easy?
+
+- **Date:** 2026-10-09
+- **What was done:** v3 scores stratified by pre-event context: all windows, consolidated versus consolidated, strictest (consolidated and no event in the previous 120 s), and arousal-preceded versus consolidated negatives.
+- **Evaluation:** Within-stage AUC with person-level bootstrap (B=1000). Strictest includes positives with no earlier event that night. Share of positives after an arousal is reported separately (not an AUC).
+- **Result:** SHHS1: 22.9% of v3 positives follow an arousal (SHHS2 22.2%). Arousal-preceded versus consolidated negatives: SHHS1 EfficientNet 0.793 [0.784-0.803]; SHHS2 MobileNet 0.770 [0.755-0.785]. Strictest test: SHHS1 EfficientNet 0.565 [0.554-0.577]; SHHS2 MobileNet 0.560 [0.544-0.578].
+- **Why we got this result:** The easy positives are still post-arousal bursts. Arousal is not yet controlled in the sampler. Truly isolated consolidated sleep is about 0.55-0.58.
+- **Status:** current. Arousal control is still open. Re-evaluated 2026-10-24 (person-level bootstrap, B=1000; first-of-night positives in the strictest test).
+- **Source:** `analysis/v3_scores.py; pipeline_outputs/paper_analysis/tables/results/v3_context_auc.csv`
+
+### E16 — Can chin EMG alone predict sleep stage on 30 s epochs?
+
+- **Date:** 2026-10-18
+- **What was done:** SHHS1 and SHHS2, excluding sleep/wake-only studies. Features are the 1 s chin-EMG RMS envelope already stored by analysis/patient_pass.py, aggregated over each 30 s epoch and scaled to that patient's event-free RMS (median, p10, p90, IQR, SD, fraction high, fraction low). Class-weighted logistic regression. 5-class W/N1/N2/N3/REM and 3-class W/NREM/REM. Same patient splits as the pre-apnea models (split_own; combined uses split_comb).
+- **Evaluation:** Fit on train patients only. Test patients only for the reported metrics. Cohen's kappa with patient-bootstrap 95% CI (B=1000). Per-class F1. Confusion matrices.
+- **Result:** 5-class kappa: SHHS1 0.238 [0.229-0.245], SHHS2 0.269 [0.258-0.281], pooled 0.240 [0.233-0.247]. SHHS2 per-class F1: W 0.757, REM 0.328, N3 0.308, N2 0.125, N1 0.088. 3-class kappa: SHHS1 0.358 [0.347-0.368], SHHS2 0.357 [0.343-0.370].
+- **Why we got this result:** Chin EMG carries wake (high tone) and, more weakly, REM atonia. N1 and N2 are not separable from tone alone, and balancing the classes stops the model from always calling N2. This is the stage confound in E05, measured directly. It does not add a pre-apnea feature once stage is matched (v3).
+- **Status:** current stand-alone finding. Not a replacement for the stage-matched pre-apnea result (E14).
+- **Source:** `analysis/emg_stage.py; pipeline_outputs/paper_analysis/tables/results/emg_stage_metrics.csv; pipeline_outputs/paper_analysis/tables/results/emg_stage_confusion.csv; pipeline_outputs/paper_analysis/figures/results/fig_emg_stage_shhs2_5class.png`
+
+### E17 — Do putative motor-unit features from one chin-EMG channel detect pre-apnea on the v3 windows?
+
+- **Date:** 2026-10-18
+- **What was done:** Pilot, 50 SHHS2 patients (35/8/7 on the existing split), not scaled up. v3 windows at 10 s and 30 s. 60 Hz notch, 20-50 Hz band-pass, 200 Hz, z-score. Convolutive extension R=16 and FastICA (at most 8 sources; M=300 is impossible on one channel). Sources kept only if spike-versus-noise silhouette >= 0.6. 33 sEMG features aggregated per window plus source count. Random forest.
+- **Evaluation:** Patient-level split. Test-patient ROC-AUC with patient-bootstrap 95% CI. Also consolidated, strictest (gap >= 120 s), and arousal-preceded slices. Yield of accepted sources by window and by stage.
+- **Result:** 10 s: 1.8% of 3786 windows had a source (median best silhouette 0.292, p90 0.443); test ROC-AUC 0.504 [0.500-0.509]. 30 s: 0.8% of 3236 windows; test ROC-AUC 0.500 [0.500-0.500]. Strictest and arousal slices stay at 0.50-0.51.
+- **Why we got this result:** One bipolar channel does not support high-density motor-unit decomposition. FastICA sources do not clear the silhouette cutoff, so the feature matrix is empty and the classifier is chance. Source count does not differ meaningfully by stage.
+- **Status:** current pilot. Do not scale to SHHS1 or the full cohort.
+- **Source:** `analysis/mu_pilot.py; pipeline_outputs/paper_analysis/tables/results/mu_pilot_metrics.csv; pipeline_outputs/paper_analysis/tables/results/mu_pilot_yield.csv; pipeline_outputs/pi_feedback_oct2026/task2_summary.md`
+
+### E18 — What else can a single SHHS chin-EMG channel measure, besides the pre-apnea label?
+
+- **Date:** 2026-10-18
+- **What was done:** Literature scan with DOIs: REM atonia, arousal bursts, inspiratory submental activity, ECG contamination, snoring, bruxism, spectral features, motor units. Judged against one bipolar channel at 125 Hz.
+- **Evaluation:** No new model. Compared with Tasks 2 and 3 and the v3 pre-apnea results.
+- **Result:** Supportable: REM atonia, wake tone, large bursts. Not supportable as a pre-apnea feature once stage is matched. Not supportable from this lead: heart rate, snoring as a respiratory measure, bruxism criteria, motor-unit decomposition.
+- **Why we got this result:** Those other measurements need EEG, airflow, a microphone, masseter EMG, or a high-density grid. The chin lead mostly repeats stage and arousal.
+- **Status:** current. Task 5 (respiratory channels) is the remaining open item.
+- **Source:** `docs/chin_emg_literature.md; pipeline_outputs/pi_feedback_oct2026/task4_summary.md`
+
+### E19 — Do breathing, oxygen, heart, or brain signals add a pre-apnea warning beyond chin EMG?
+
+- **Date:** 2026-10-19
+- **What was done:** SHHS2, same v3 10 s windows and patient split (395 test patients). One small 1D encoder per channel, concatenated. Missing channels masked. Configs: chin EMG; airflow+chest+abdomen; chin+those; all plus SpO2, ECG, EEG. Separate Wang-style run: 90 s of the three respiratory signals to predict an event in the next 30 s. Re-evaluated 2026-10-24 (no retraining) with the E15 slice definitions and with positives moved 5 s before onset (analysis/modality_reeval.py).
+- **Evaluation:** Validation AUC for early stopping. Test ROC-AUC with patient-bootstrap 95% CI. Strictest as in E15: within-stage AUC, consolidated positives with no event in the previous 120 s (or none that night) against consolidated negatives, B=1000. 5 s change on matched events with a shared bootstrap.
+- **Result:** All windows: chin 0.573 [0.563-0.582], breathing 0.637 [0.623-0.649], chin+breathing 0.644 [0.631-0.655], all signals 0.712 [0.700-0.722]; Wang 90 s 0.722 [0.708-0.735]. Strictest at onset: chin 0.539 [0.521-0.554], breathing 0.590 [0.572-0.609], chin+breathing 0.596 [0.577-0.615], all 0.646 [0.629-0.663]. Strictest 5 s before onset: chin 0.534 [0.516-0.551], breathing 0.554 [0.534-0.572], chin+breathing 0.554 [0.535-0.573], all 0.616 [0.599-0.632] (matched-event change: chin -0.003, breathing -0.036, all -0.029).
+- **Why we got this result:** Breathing's quiet-sleep advantage at onset is mostly the start of the event (a hypopnea is defined by the airflow drop): 5 s earlier it is close to chin EMG. The full set (with SpO2, ECG, EEG) keeps a modest quiet-sleep signal 5 s before onset; which channel carries it was not tested. The original strictest slice (all negatives, plain AUC) hid this by comparing quiet-sleep positives with restless negatives.
+- **Status:** current comparison, re-evaluated 2026-10-24. Main model stays chin EMG. Original strictest numbers (ablation_metrics.csv) are superseded by ablation_metrics_e15def*.csv.
+- **Source:** `analysis/modality_ablation.py; analysis/modality_reeval.py; pipeline_outputs/modality_ablation/ablation_metrics.csv; pipeline_outputs/modality_ablation/ablation_metrics_e15def.csv; pipeline_outputs/modality_ablation/ablation_metrics_e15def_h5.csv; pipeline_outputs/modality_ablation/ablation_paired_change_h5.csv; pipeline_outputs/pi_feedback_oct2026/task5_summary.md`
+
+### E20 — Does the v3 result survive if the 10 s window ends before the scored onset (5 s; sweep 1-10 s)?
+
+- **Date:** 2026-10-24
+- **What was done:** Saved v3 10 s checkpoints for all six models, no retraining. Same test patients and the same negative windows as E14. Each test positive moved from [onset-10, onset] to [onset-10-h, onset-h] (pipeline/windows_v3.py, horizon_sec=h) and kept only if it still met the v3 rules (>= 15 s event-free before the window start, window in sleep); at h=5, 14.7-15.1% of positives were dropped, not replaced. Sweep h = 1, 2, 3, 5, 10 s on the events present at every h. Horizon-0 windows were re-derived from the EDFs and matched the cache.
+- **Evaluation:** As analysis/v3_scores.py, with person-level bootstrap (B=1000; both visits of a person resampled together). Change tested with one bootstrap shared by both horizons, on each horizon's own test set and on matched events; Holm over all 108 paired tests.
+- **Result:** At 5 s, as tested: all windows SHHS1 -0.011 to -0.005, SHHS2 -0.033 to -0.019, combined -0.020 to -0.012; strictest SHHS1 -0.014 to -0.011, SHHS2 -0.033 to -0.020, combined -0.024 to -0.016. Same events, strictest: SHHS1 -0.012 to -0.007, SHHS2 -0.030 to -0.018, combined -0.023 to -0.015 (combined Holm p < 0.001 for every CNN); same events, all windows on SHHS1 -0.004 to +0.002. Sweep, strictest: -0.022 to -0.005 at 1 s, -0.038 to -0.016 at 10 s; CNN AUC at 10 s 0.525-0.550. RF all windows at 5 s +0.001 to +0.011.
+- **Why we got this result:** About half of the loss is already present one second before onset, so the last second (most likely the start of a hypopnea, whose onset is hard to time) carries part of the at-onset score; a precursor that strengthens right before onset cannot be excluded. On SHHS1 the all-windows drop is mostly which events survive the shift, not the shift itself.
+- **Status:** current. E14/E15 at-onset AUCs are a modest overestimate; the conclusion (close to chance in quiet sleep) stands.
+- **Source:** `analysis/v3_horizon.py; analysis/fig_horizon.py; scripts/write_horizon5_summary.py; pipeline_outputs/paper_analysis/tables/results/v3_horizon{1,2,3,5,10}_*.csv; pipeline_outputs/paper_analysis/tables/results/v3_horizon_sweep.csv; pipeline_outputs/paper_analysis/figures/results/fig_horizon_sweep.png; pipeline_outputs/pi_feedback_oct2026/horizon5_summary.md`
+
+## What we learned
+
+1. The v2 AUCs (about 0.65 on SHHS1 and 0.74 on SHHS2 at 10 s) are mostly sleep stage: a stage-only logistic regression reaches 0.717 [0.708-0.726] and 0.851 [0.843-0.858], above the best chin-EMG CNN on the same windows.
+2. Tuning the threshold on the test set forced every v2 report to 90% sensitivity and inflated specificity, accuracy, and F2. ROC-AUC and PR-AUC were not moved by that choice, but they were still computed on wake-heavy, partly post-event negatives.
+3. Stage-matched re-scoring of the same checkpoints drops 10 s AUC to about 0.59-0.63. Retraining under v3 (sleep only, 1:1 stage match, at least 15 s event-free) leaves every CNN at 0.593-0.618 and the random forest at 0.570-0.581.
+4. What still separates is arousal, not apnea. About 23% of v3 positives follow an arousal and those reach AUC about 0.75-0.80, while the strictest consolidated-sleep test is 0.548-0.580. In consolidated sleep the change over the 90 s before an isolated event is -0.09 dB (level in the last 10 s 0.08 dB).
+5. The effect is neither shared nor stable: SHHS1 N2 I-squared is 84.0%, the 95% prediction interval crosses zero, and the within-person pre-event shift has ICC 0.097 across visits. Changing the CNN does not change this.
+6. A window ending exactly at the hand-scored onset slightly flatters the CNNs. On the same events, ending it 5 s earlier lowers the strictest test by SHHS1 -0.012 to -0.007, SHHS2 -0.030 to -0.018, combined -0.023 to -0.015, about half of it already at 1 s, and at 10 s the strictest test is 0.525-0.550 (E20).

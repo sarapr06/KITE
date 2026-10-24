@@ -1,0 +1,852 @@
+"""Build the chronological experiment log from output files (PI Task 1).
+
+Numbers are read from pipeline_outputs tables at runtime.
+"""
+from __future__ import annotations
+
+import csv
+from datetime import datetime
+from pathlib import Path
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+ROOT = Path("/Volumes/MAK Drive/kite")
+OUT = ROOT / "pipeline_outputs"
+PA = OUT / "paper_analysis" / "tables"
+
+
+def load(path: Path) -> list[dict]:
+    with path.open() as f:
+        return list(csv.DictReader(f))
+
+
+def f3(x) -> str:
+    return f"{float(x):.3f}"
+
+
+def ci(row, auc="roc_auc", lo="lo", hi="hi") -> str:
+    return f"{f3(row[auc])} [{f3(row[lo])}-{f3(row[hi])}]"
+
+
+def pick(rows, **kw):
+    for r in rows:
+        if all(str(r.get(k)) == str(v) for k, v in kw.items()):
+            return r
+    raise KeyError(kw)
+
+
+def mdate(*paths: Path) -> str:
+    stamps = [p.stat().st_mtime for p in paths if p.exists()]
+    if not stamps:
+        return ""
+    return datetime.fromtimestamp(max(stamps)).strftime("%Y-%m-%d")
+
+
+def _horizon():
+    """Horizon-test numbers (E20), read through analysis.v3_horizon from the result CSVs."""
+    import sys
+
+    import pandas as pd
+
+    sys.path.insert(0, str(ROOT))
+    from analysis.v3_horizon import STRICT, comparison
+
+    c = comparison()
+    cnn, rf = c[c.model != "rf_mu"], c[c.model == "rf_mu"]
+    sw = pd.read_csv(PA / "results" / "v3_horizon_sweep.csv")
+    swc = sw[(sw.model != "rf_mu") & (sw.comparison == STRICT)]
+    names = {"shhs1": "SHHS1", "shhs2": "SHHS2", "combined": "combined"}
+    rng = lambda s: f"{s.min():+.3f} to {s.max():+.3f}"
+    by = lambda col: ", ".join(f"{names[d]} {rng(cnn[cnn.dataset == d][col])}" for d in names)
+    lost = 1 - c.all_n_pos_h5 / c.all_n_pos_h0
+    return c, cnn, rf, swc, by, rng, lost
+
+
+def horizon_entry() -> dict:
+    c, cnn, rf, swc, by, rng, lost = _horizon()
+    s10 = swc[swc.horizon_sec == 10]
+    return dict(
+        id="E20",
+        date=mdate(PA / "results" / "v3_horizon_sweep.csv"),
+        question="Does the v3 result survive if the 10 s window ends before the scored onset (5 s; sweep 1-10 s)?",
+        what=(
+            "Saved v3 10 s checkpoints for all six models, no retraining. Same test patients and the same negative "
+            "windows as E14. Each test positive moved from [onset-10, onset] to [onset-10-h, onset-h] "
+            "(pipeline/windows_v3.py, horizon_sec=h) and kept only if it still met the v3 rules (>= 15 s event-free "
+            f"before the window start, window in sleep); at h=5, {100 * lost.min():.1f}-{100 * lost.max():.1f}% of "
+            "positives were dropped, not replaced. Sweep h = 1, 2, 3, 5, 10 s on the events present at every h. "
+            "Horizon-0 windows were re-derived from the EDFs and matched the cache."
+        ),
+        evaluation=(
+            "As analysis/v3_scores.py, with person-level bootstrap (B=1000; both visits of a person resampled together). "
+            "Change tested with one bootstrap shared by both horizons, on each horizon's own test set and on matched "
+            "events; Holm over all 108 paired tests."
+        ),
+        result=(
+            f"At 5 s, as tested: all windows {by('d_all')}; strictest {by('d_strict')}. Same events, strictest: "
+            f"{by('pc_mstrict_change')} (combined Holm p < 0.001 for every CNN); same events, all windows on SHHS1 "
+            f"{rng(cnn[cnn.dataset == 'shhs1'].pc_mall_change)}. Sweep, strictest: {rng(swc[swc.horizon_sec == 1].change)} "
+            f"at 1 s, {rng(s10.change)} at 10 s; CNN AUC at 10 s {s10.auc.min():.3f}-{s10.auc.max():.3f}. "
+            f"RF all windows at 5 s {rng(rf.d_all)}."
+        ),
+        why=(
+            "About half of the loss is already present one second before onset, so the last second (most likely the "
+            "start of a hypopnea, whose onset is hard to time) carries part of the at-onset score; a precursor that "
+            "strengthens right before onset cannot be excluded. On SHHS1 the all-windows drop is mostly which events "
+            "survive the shift, not the shift itself."
+        ),
+        status=(
+            "current. E14/E15 at-onset AUCs are a modest overestimate; the conclusion (close to chance in quiet sleep) "
+            "stands."
+        ),
+        source=(
+            "analysis/v3_horizon.py; analysis/fig_horizon.py; scripts/write_horizon5_summary.py; "
+            "pipeline_outputs/paper_analysis/tables/results/v3_horizon{1,2,3,5,10}_*.csv; "
+            "pipeline_outputs/paper_analysis/tables/results/v3_horizon_sweep.csv; "
+            "pipeline_outputs/paper_analysis/figures/results/fig_horizon_sweep.png; "
+            "pipeline_outputs/pi_feedback_oct2026/horizon5_summary.md"
+        ),
+    )
+
+
+def horizon_learned() -> str:
+    c, cnn, rf, swc, by, rng, lost = _horizon()
+    s10 = swc[swc.horizon_sec == 10]
+    return (
+        "A window ending exactly at the hand-scored onset slightly flatters the CNNs. On the same events, ending it 5 s "
+        f"earlier lowers the strictest test by {by('pc_mstrict_change')}, about half of it already at 1 s, and at 10 s "
+        f"the strictest test is {s10.auc.min():.3f}-{s10.auc.max():.3f} (E20)."
+    )
+
+
+def main() -> None:
+    all_res = load(OUT / "emg_chin" / "all_results.csv")
+    v2_60 = load(OUT / "comparison_readable.csv")
+    bas = load(PA / "results" / "baselines_negative_control.csv")
+    stage = load(PA / "results" / "stage_controlled_auc.csv")
+    v3m = load(PA / "results" / "v3_metrics.csv")
+    v3c = load(PA / "results" / "v3_context_auc.csv")
+    ctx = load(PA / "results" / "context_stage_matched_auc.csv")
+    mix = load(PA / "results" / "stage_mix_v2_windows.csv")
+    trend = load(PA / "physiology" / "table_pre_event_trend.csv")
+    isol = load(PA / "physiology" / "table_isolated_events_by_context.csv")
+    meta = load(PA / "patients" / "table_meta_analysis_pre_event_effect.csv")
+    icc = load(PA / "patients" / "table_test_retest.csv")
+    pair = load(PA / "results" / "pairwise_cnn_auc_differences.csv")
+
+    def roc(ds, win, arch):
+        r = pick(all_res, dataset=ds, window_sec=str(win), architecture=arch)
+        return f3(r["roc_auc"])
+
+    def best_v2(ds, win, metric="pr_auc_norm"):
+        group = [
+            r
+            for r in all_res
+            if r["dataset"] == ds
+            and r["window_sec"] == str(win)
+            and "SVM" not in r["architecture"]
+        ]
+        return max(group, key=lambda r: float(r[metric]))
+
+    sh2_10 = best_v2("shhs2", 10)
+    sh1_10 = best_v2("shhs1", 10)
+    sh2_20 = best_v2("shhs2", 20)
+    sh2_60_row = next(r for r in v2_60 if r["Architecture"] == "VGG-16")
+
+    sc_s2 = pick(
+        stage,
+        dataset="shhs2",
+        window="10.0",
+        model="mobilenet",
+        scenario="5 stage-matched (N1/N2/N3/REM)",
+    )
+    sc_s2_orig = pick(
+        stage,
+        dataset="shhs2",
+        window="10.0",
+        model="mobilenet",
+        scenario="1 original cached negatives",
+    )
+    sc_s1 = pick(
+        stage,
+        dataset="shhs1",
+        window="10.0",
+        model="efficientnet",
+        scenario="5 stage-matched (N1/N2/N3/REM)",
+    )
+    sc_s1_orig = pick(
+        stage,
+        dataset="shhs1",
+        window="10.0",
+        model="efficientnet",
+        scenario="1 original cached negatives",
+    )
+
+    v3_s1 = pick(v3m, dataset="shhs1", window="10.0", model="mobilenet")
+    v3_s2 = pick(v3m, dataset="shhs2", window="10.0", model="mobilenet")
+    v3_rf_s2 = pick(v3m, dataset="shhs2", window="10.0", model="rf_mu")
+    cnns_10 = [r for r in v3m if r["window"] == "10.0" and r["model"] != "rf_mu"]
+    cnn_lo = min(float(r["roc_auc"]) for r in cnns_10)
+    cnn_hi = max(float(r["roc_auc"]) for r in cnns_10)
+    strict_cnn = [float(r["auc"]) for r in v3c
+                  if r["comparison"].startswith("strictest") and r["model"] != "rf_mu"]
+    strict_lo, strict_hi = min(strict_cnn), max(strict_cnn)
+    arousal_cnn = [float(r["auc"]) for r in v3c
+                   if r["comparison"].startswith("arousal-preceded") and r["model"] != "rf_mu"]
+    rf_10 = [r for r in v3m if r["model"] == "rf_mu"]
+    rf_lo = min(float(r["roc_auc"]) for r in rf_10)
+    rf_hi = max(float(r["roc_auc"]) for r in rf_10)
+
+    v3_strict_s1 = pick(
+        v3c,
+        dataset="shhs1",
+        window="10.0",
+        model="efficientnet",
+        comparison="strictest: consolidated, no event in previous 120 s",
+    )
+    v3_ar_s1 = pick(
+        v3c,
+        dataset="shhs1",
+        window="10.0",
+        model="efficientnet",
+        comparison="arousal-preceded positives vs consolidated negatives",
+    )
+    v3_share_s1 = pick(
+        v3c,
+        dataset="shhs1",
+        window="10.0",
+        model="efficientnet",
+        comparison="share of positives after an arousal",
+    )
+    v3_strict_s2 = pick(
+        v3c,
+        dataset="shhs2",
+        window="10.0",
+        model="mobilenet",
+        comparison="strictest: consolidated, no event in previous 120 s",
+    )
+    v3_ar_s2 = pick(
+        v3c,
+        dataset="shhs2",
+        window="10.0",
+        model="mobilenet",
+        comparison="arousal-preceded positives vs consolidated negatives",
+    )
+    v3_share_s2 = pick(
+        v3c,
+        dataset="shhs2",
+        window="10.0",
+        model="mobilenet",
+        comparison="share of positives after an arousal",
+    )
+
+    stage_s1 = pick(bas, cohort="shhs1", model="stage only")
+    stage_s2 = pick(bas, cohort="shhs2", model="stage only")
+    rms_s1 = pick(bas, cohort="shhs1", model="RMS only")
+    feat_s1 = pick(bas, cohort="shhs1", model="sEMG features")
+    pos_s1 = pick(mix, cohort="shhs1", cls="Positives (pre-event)")
+    neg_w = pick(mix, cohort="shhs1", cls="Negatives (event-free)")
+    neg_w2 = pick(mix, cohort="shhs2", cls="Negatives (event-free)")
+
+    cons = next(r for r in isol if r["Context before isolated event"].startswith("Consolidated"))
+    arou = next(r for r in isol if r["Context before isolated event"].startswith("Arousal in previous"))
+    iso_s1 = next(r for r in trend if r["Cohort"] == "SHHS1" and r["Events"].startswith("Isolated"))
+    meta_n2 = next(
+        r for r in meta if r["cohort"] == "SHHS1" and r["stage"] == "N2" and r["severity"] == ""
+    )
+    icc_shift = next(r for r in icc if "Pre-event shift" in r["variable"])
+    icc_ahi = next(r for r in icc if r["variable"].startswith("AHI"))
+
+    ctx_ar = pick(
+        ctx,
+        dataset="shhs1",
+        window="10.0",
+        model="efficientnet",
+        comparison="arousal-preceded vs consolidated",
+    )
+    ctx_iso = pick(
+        ctx,
+        dataset="shhs1",
+        window="10.0",
+        model="efficientnet",
+        comparison="isolated consolidated vs consolidated",
+    )
+
+    rows_out: list[dict] = []
+
+    def add(**kw):
+        rows_out.append(kw)
+
+    add(
+        id="E01",
+        date=mdate(OUT / "comparison_readable.csv"),
+        question="Can published chin-EMG architectures detect the 60 s before apnea/hypopnea on SHHS2?",
+        what=(
+            "SHHS2; 60 s; v2 sampling (all positives, at most 20 negatives/patient); "
+            "EfficientNet, MobileNet, VGG-16, ResNet-50, DCNN, RF MU-proxy. SVM was fit on SHHS2 only (E03)."
+        ),
+        evaluation=(
+            "Patient-level split. Threshold set on the test labels for 90% sensitivity. "
+            "ROC-AUC and PR-AUC reported alongside accuracy."
+        ),
+        result=(
+            f"Best by the then-used ranking: VGG-16 PR-AUC {sh2_60_row['PR-AUC']}, "
+            f"ROC-AUC {sh2_60_row['ROC-AUC']}, specificity {sh2_60_row['Specificity']} "
+            f"at sensitivity {sh2_60_row['Sensitivity']} (n={sh2_60_row['Test Windows (N)']})."
+        ),
+        why=(
+            "The operating point was tuned on the test set, so sensitivity, specificity, accuracy, and F2 "
+            "are optimistic. ROC-AUC is not moved by that threshold, but the negatives are wake-heavy and "
+            "partly post-event, so the AUC is not a pure pre-apnea signal."
+        ),
+        status=(
+            "bug-affected. Threshold metrics are superseded by the corrected re-score in "
+            "pi_packet_corrected. ROC-AUC remains stage-confounded (E04-E06)."
+        ),
+        source=(
+            "pipeline/train.py; pipeline/evaluate.py; "
+            "pipeline_outputs/comparison_readable.csv; "
+            "pipeline_outputs/pi_packet_corrected/README_ERRATA.md"
+        ),
+    )
+    add(
+        id="E02",
+        date=mdate(OUT / "emg_chin" / "all_results.csv"),
+        question="Does a shorter pre-apnea window (5-20 s) beat 60 s, on SHHS1, SHHS2, and pooled?",
+        what=(
+            "SHHS1, SHHS2, and pooled; windows 5/10/15/20/60 s; v2 sampling; "
+            "same chin-EMG model set (SVM only on SHHS2)."
+        ),
+        evaluation=(
+            "Patient-level splits per cohort. Same test-set 90% sensitivity threshold. "
+            "Models ranked by chance-adjusted PR-AUC."
+        ),
+        result=(
+            f"10 s ROC-AUC: SHHS1 {sh1_10['architecture']} {roc('shhs1', 10, sh1_10['architecture'])}; "
+            f"SHHS2 {sh2_10['architecture']} {roc('shhs2', 10, sh2_10['architecture'])}. "
+            f"Best adjusted PR-AUC on SHHS2 is {sh2_20['architecture']} at 20 s "
+            f"({f3(sh2_20['pr_auc_norm'])})."
+        ),
+        why=(
+            "Shorter windows look better on raw PR-AUC largely because the test set is more positive "
+            "(chance baseline about 0.83-0.89 at 5-10 s versus about 0.57 at 60 s). "
+            "Adjusted PR-AUC still favors mid windows on SHHS2, but that ranking is not stage-controlled."
+        ),
+        status=(
+            "bug-affected (test-set threshold, hash() negatives, stage imbalance, dropped positives). "
+            "Heatmap of these runs: pi_packet_corrected/figures/fig_auc_heatmap.png. Corrected design is E14."
+        ),
+        source=(
+            "pipeline_outputs/emg_chin/all_results.csv; "
+            "pipeline_outputs/comparison_by_window.csv; "
+            "pipeline_outputs/fig_emg_accuracy_by_window.png"
+        ),
+    )
+    add(
+        id="E03",
+        date=mdate(OUT / "svm_mu" / "report.json"),
+        question="Does the Rehman-style RBF SVM add anything over the random forest on the same MU-proxy features?",
+        what="SHHS2 only; 5/10/15/20/60 s; v2; svm_mu versus rf_mu. Features are SEMG proxies, not motor-unit decomposition.",
+        evaluation="Same patient split and test-tuned 90% sensitivity threshold as E02.",
+        result=(
+            "At 60 s, SVM PR-AUC 0.749 versus RF PR-AUC 0.749 (delta -0.001). "
+            "At 5-20 s, SVM stays within about +0.01 raw PR-AUC of RF."
+        ),
+        why=(
+            "Same features and nearly the same ranking. SHHS2 60 s SVM training took about 59 minutes "
+            "(16:56 to 17:55 on 2026-07-26). Not repeated on SHHS1 or the pooled set."
+        ),
+        status=(
+            "bug-affected (same v2 evaluation). Decision stands: keep RF and leave SVM out of the main table. "
+            "Separate sheet: pipeline_outputs/pi_packet/SVM_SHHS2_only_justification.csv."
+        ),
+        source=(
+            "pipeline_outputs/svm_mu/report.json; "
+            "pipeline_outputs/w5s/svm_mu/report.json; "
+            "pipeline_outputs/w10s/svm_mu/report.json; "
+            "pipeline_outputs/w15s/svm_mu/report.json; "
+            "pipeline_outputs/w20s/svm_mu/report.json; "
+            "pipeline_outputs/pi_packet/SVM_SHHS2_only_justification.csv"
+        ),
+    )
+    add(
+        id="E04",
+        date=mdate(PA / "results" / "stage_mix_v2_windows.csv"),
+        question="Are v2 positives and negatives in the same sleep stages?",
+        what="Stage labels of the cached v2 windows, SHHS1 and SHHS2.",
+        evaluation="Descriptive mix of W/N1/N2/N3/REM. Not a trained model.",
+        result=(
+            f"SHHS1 negatives {float(neg_w['W']):.1f}% wake versus positives "
+            f"{float(pos_s1['W']):.1f}% wake and {float(pos_s1['REM']):.1f}% REM. "
+            f"SHHS2 negatives {float(neg_w2['W']):.1f}% wake."
+        ),
+        why=(
+            "Event-free windows were allowed in wake and were N3-heavy; pre-event windows are REM-heavy. "
+            "A stage classifier can separate the classes without any pre-apnea physiology."
+        ),
+        status="current diagnosis of the v2 design. Motivates E05 and the v3 sampler.",
+        source="analysis/eval_models.py; pipeline_outputs/paper_analysis/tables/results/stage_mix_v2_windows.csv",
+    )
+    add(
+        id="E05",
+        date=mdate(PA / "results" / "baselines_negative_control.csv"),
+        question="How much of the v2 AUC is just sleep stage, RMS, or sEMG features?",
+        what=(
+            "Logistic regression on the 10 s v2 windows: stage only, RMS only, 33 sEMG features, "
+            "and features plus stage. SHHS1 and SHHS2."
+        ),
+        evaluation="Fit on validation patients, tested on held-out patients. Patient-bootstrap 95% CI. Stage-matched AUC also reported.",
+        result=(
+            f"Stage only: SHHS1 {ci(stage_s1)}, SHHS2 {ci(stage_s2)}. "
+            f"Best chin-EMG CNN on the same cached negatives is lower "
+            f"(SHHS1 EfficientNet {ci(sc_s1_orig, auc='auc')}; SHHS2 MobileNet {ci(sc_s2_orig, auc='auc')}). "
+            f"RMS only on SHHS1 {ci(rms_s1)}; sEMG features on SHHS1 {ci(feat_s1)}. "
+            "Stage-matched AUC of the stage-only model is 0.500 by construction."
+        ),
+        why="Under v2 sampling the label is largely which stage the window came from. EMG features add less than stage.",
+        status="current negative control. The stage-matched model result is E14.",
+        source=(
+            "analysis/baselines.py; "
+            "pipeline_outputs/paper_analysis/tables/results/baselines_negative_control.csv; "
+            "pipeline_outputs/pi_packet_corrected/baselines_negative_control.csv"
+        ),
+    )
+    add(
+        id="E06",
+        date=mdate(PA / "results" / "stage_controlled_auc.csv"),
+        question="What is v2 CNN AUC if negatives are sleep-only or stage-matched?",
+        what=(
+            "Same v2 checkpoints, 10 s, rescored on reproduced negatives: original cache, protocol replay, "
+            "wake-only, sleep-only, stage-matched, and stage-matched with v3-like positives."
+        ),
+        evaluation="Patient-level bootstrap CI. Models not retrained.",
+        result=(
+            f"SHHS2 MobileNetV2: cached {ci(sc_s2_orig, auc='auc')} to stage-matched {ci(sc_s2, auc='auc')}. "
+            f"SHHS1 EfficientNet-B0: cached {ci(sc_s1_orig, auc='auc')} to stage-matched {ci(sc_s1, auc='auc')}."
+        ),
+        why="Most of the v2 AUC was the wake/REM imbalance. Matching stage drops AUC to about 0.59-0.63 before any retrain.",
+        status="current re-score of v2 weights. Primary result after retraining is E14.",
+        source=(
+            "analysis/infer_eval_stage.py; analysis/eval_models.py; "
+            "pipeline_outputs/paper_analysis/tables/results/stage_controlled_auc.csv"
+        ),
+    )
+    add(
+        id="E07",
+        date=mdate(PA / "results" / "context_stage_matched_auc.csv"),
+        question="Among stage-matched windows, is the v2 score driven by arousals or by quiet sleep?",
+        what="v2 models, 10 s, stage-matched sleep negatives, positives split by pre-event context.",
+        evaluation="Patient-bootstrap AUC.",
+        result=(
+            f"SHHS1 EfficientNet, arousal-preceded vs consolidated: {ci(ctx_ar, auc='auc')}. "
+            f"Isolated consolidated vs consolidated: {ci(ctx_iso, auc='auc')}."
+        ),
+        why="The remaining separation is mostly windows that follow an arousal. Isolated events in consolidated sleep are close to chance.",
+        status="current. Repeated on the v3 test set in E15.",
+        source="analysis/context_auc.py; pipeline_outputs/paper_analysis/tables/results/context_stage_matched_auc.csv",
+    )
+    add(
+        id="E08",
+        date=mdate(PA / "physiology" / "table_isolated_events_by_context.csv"),
+        question="Is there a chin-EMG rise in the 90 s before an isolated respiratory event?",
+        what="Event-locked RMS on isolated events, split by arousal, wake, consolidated sleep, and late arousal-or-wake.",
+        evaluation="Wilcoxon on the within-patient median change, Holm-adjusted.",
+        result=(
+            f"Consolidated sleep ({cons['Share of isolated events (%)']}% of isolated events): "
+            f"level in the last 10 s {cons['Level -10..0 s (dB)']} dB, change versus -90..-60 s "
+            f"{cons['Change -10..0 vs -90..-60 (median dB)']} dB ({cons['95% CI']}). "
+            f"Arousal in the previous 20 s ({arou['Share of isolated events (%)']}%): "
+            f"level {arou['Level -10..0 s (dB)']} dB, change {arou['Change -10..0 vs -90..-60 (median dB)']} dB "
+            f"({arou['95% CI']})."
+        ),
+        why="In consolidated sleep the chin EMG before an event looks like event-free sleep. The rise is the arousal or wake burst.",
+        status="current physiology result.",
+        source=(
+            "analysis/fig_physiology.py; analysis/pre_event_context.py; "
+            "pipeline_outputs/paper_analysis/tables/physiology/table_isolated_events_by_context.csv"
+        ),
+    )
+    add(
+        id="E09",
+        date=mdate(PA / "physiology" / "table_pre_event_trend.csv"),
+        question="How large is the pre-event EMG change for isolated events versus events still in the previous-event tail?",
+        what="SHHS1 and SHHS2; RMS change from -90..-60 s to -10..0 s, by isolation rule and event type.",
+        evaluation="Patient-level medians, Wilcoxon, Holm.",
+        result=(
+            f"SHHS1 isolated events (no event in the previous 120 s): change "
+            f"{iso_s1['Change -10..0 vs -90..-60 (median dB)']} dB ({iso_s1['95% CI']}), "
+            f"{iso_s1['Patients rising (%)']}% of patients rising."
+        ),
+        why="A +0.08 dB shift is negligible next to the multi-dB arousal-related changes in E08. It is detectable because the patient count is in the thousands.",
+        status="current.",
+        source="pipeline_outputs/paper_analysis/tables/physiology/table_pre_event_trend.csv",
+    )
+    add(
+        id="E10",
+        date=mdate(PA / "patients" / "table_meta_analysis_pre_event_effect.csv"),
+        question="Is the pre-event EMG effect the same across patients?",
+        what="Random-effects meta-analysis of the per-patient stage-matched pre-event effect, by cohort, stage, and AHI severity.",
+        evaluation="DerSimonian-Laird; tau, I-squared, 95% prediction interval.",
+        result=(
+            f"SHHS1 N2, all severities: pooled {f3(meta_n2['pooled_dB'])} dB "
+            f"[{f3(meta_n2['ci_lo'])} to {f3(meta_n2['ci_hi'])}], "
+            f"I-squared {float(meta_n2['I2_pct']):.1f}%, "
+            f"prediction interval {f3(meta_n2['PI_lo'])} to {f3(meta_n2['PI_hi'])} dB "
+            f"({meta_n2['patients']} patients)."
+        ),
+        why="The mean is positive, but patients disagree (I-squared about 84%, prediction interval crosses zero). There is no single pre-event pattern.",
+        status="current.",
+        source="analysis/fig_patients.py; pipeline_outputs/paper_analysis/tables/patients/table_meta_analysis_pre_event_effect.csv",
+    )
+    add(
+        id="E11",
+        date=mdate(PA / "patients" / "table_test_retest.csv"),
+        question="Does a patient's pre-event EMG shift repeat from SHHS1 to SHHS2?",
+        what="Paired visits; AHI, event-free RMS, pre-event shift, and post-event level.",
+        evaluation="Spearman rho and ICC(3,1).",
+        result=(
+            f"Pre-event shift: rho {f3(icc_shift['spearman_rho'])}, ICC {f3(icc_shift['ICC_3_1'])} "
+            f"(n={icc_shift['subjects']}). AHI ICC {f3(icc_ahi['ICC_3_1'])} on the same pairs."
+        ),
+        why="The shift is not a stable person-level trait (ICC about 0.10), unlike AHI.",
+        status="current.",
+        source="analysis/fig_patients.py; pipeline_outputs/paper_analysis/tables/patients/table_test_retest.csv",
+    )
+    add(
+        id="E12",
+        date=mdate(PA / "results" / "pairwise_cnn_auc_differences.csv"),
+        question="Do CNN architectures differ once the evaluation is corrected?",
+        what="Pairwise patient-bootstrap differences of ROC-AUC among the v2 CNNs after corrected scoring.",
+        evaluation="Paired patient bootstrap. Full grid in pairwise_cnn_auc_differences.csv.",
+        result=(
+            f"Table has {len(pair)} pairwise rows. After the v3 retrain, 10 s CNN ROC-AUCs span only "
+            f"{cnn_lo:.3f}-{cnn_hi:.3f} (E14)."
+        ),
+        why="The spectrogram CNN family is not the limiting factor. The label and the signal are.",
+        status="current supporting analysis. Heatmap: pi_packet_corrected/figures/fig_auc_heatmap.png.",
+        source=(
+            "analysis/eval_models.py; "
+            "pipeline_outputs/paper_analysis/tables/results/pairwise_cnn_auc_differences.csv; "
+            "pipeline_outputs/pi_packet_corrected/figures/fig_auc_heatmap.png"
+        ),
+    )
+    add(
+        id="E13",
+        date=mdate(OUT / "pi_packet_corrected" / "README_ERRATA.md"),
+        question="What should replace the September PI packet?",
+        what=(
+            "Corrected packet: validation-chosen threshold, patient-bootstrap CIs, within-patient AUC, "
+            "stage-controlled scenarios, baselines, and context physiology. Checkpoints not retrained."
+        ),
+        evaluation="Six v2 bugs are listed in README_ERRATA.md.",
+        result=(
+            "Errata replaces pi_packet/ numbers. Stage-only AUC exceeds the best chin-EMG model on v2 windows (E05), "
+            "and stage-matched AUC falls to about 0.59-0.63 (E06)."
+        ),
+        why="The original packet ranked models by a test-tuned sensitivity and by accuracy on a stage-imbalanced set.",
+        status="current corrected report of the v2 checkpoints. Primary model result after retraining is E14.",
+        source="analysis/pi_packet_corrected.py; pipeline_outputs/pi_packet_corrected/README_ERRATA.md",
+    )
+    add(
+        id="E14",
+        date="2026-10-09",
+        question="If sampling is sleep-only, 1:1 stage-matched, and free of the recent event, can chin EMG still detect pre-apnea?",
+        what=(
+            "v3 retrain. SHHS1, SHHS2, and pooled. 10 s for all models; 20 s for EfficientNet and RF on SHHS1 and SHHS2. "
+            "Obstructive and mixed apneas and hypopneas (central apneas excluded), at least 15 s event-free, at most 40 pairs per patient. "
+            "Models: EfficientNet, MobileNet, VGG-16, ResNet-50, DCNN, RF MU-proxy."
+        ),
+        evaluation=(
+            "Patient-level v3 split. Threshold from validation. ROC-AUC with person-level bootstrap CI (B=1000; both visits of a "
+            "person resampled together) and within-patient AUC."
+        ),
+        result=(
+            f"10 s CNNs {cnn_lo:.3f}-{cnn_hi:.3f}; RF {rf_lo:.3f}-{rf_hi:.3f}. "
+            f"SHHS1 MobileNet {ci(v3_s1)}; SHHS2 MobileNet {ci(v3_s2)}; SHHS2 RF {ci(v3_rf_s2)}."
+        ),
+        why="Removing the stage confound and the post-event tail removes the v2 AUC. Architectures still cluster; none is a useful pre-apnea detector.",
+        status="current primary model result. Re-evaluated 2026-10-24 with the person-level bootstrap (combined CIs slightly wider; estimates unchanged).",
+        source=(
+            "scripts/run_v3_sweep.py; analysis/v3_scores.py; "
+            "pipeline_outputs/paper_analysis/tables/results/v3_metrics.csv; "
+            "pipeline_outputs/v3/"
+        ),
+    )
+    add(
+        id="E15",
+        date="2026-10-09",
+        question="Inside the v3 test set, which positives are still easy?",
+        what=(
+            "v3 scores stratified by pre-event context: all windows, consolidated versus consolidated, "
+            "strictest (consolidated and no event in the previous 120 s), and arousal-preceded versus consolidated negatives."
+        ),
+        evaluation=(
+            "Within-stage AUC with person-level bootstrap (B=1000). Strictest includes positives with no earlier event "
+            "that night. Share of positives after an arousal is reported separately (not an AUC)."
+        ),
+        result=(
+            f"SHHS1: {float(v3_share_s1['auc'])*100:.1f}% of v3 positives follow an arousal "
+            f"(SHHS2 {float(v3_share_s2['auc'])*100:.1f}%). "
+            f"Arousal-preceded versus consolidated negatives: SHHS1 EfficientNet {ci(v3_ar_s1, auc='auc')}; "
+            f"SHHS2 MobileNet {ci(v3_ar_s2, auc='auc')}. "
+            f"Strictest test: SHHS1 EfficientNet {ci(v3_strict_s1, auc='auc')}; SHHS2 MobileNet {ci(v3_strict_s2, auc='auc')}."
+        ),
+        why=f"The easy positives are still post-arousal bursts. Arousal is not yet controlled in the sampler. Truly isolated consolidated sleep is about {strict_lo:.2f}-{strict_hi:.2f}.",
+        status="current. Arousal control is still open. Re-evaluated 2026-10-24 (person-level bootstrap, B=1000; first-of-night positives in the strictest test).",
+        source="analysis/v3_scores.py; pipeline_outputs/paper_analysis/tables/results/v3_context_auc.csv",
+    )
+
+    stg = load(PA / "results" / "emg_stage_metrics.csv")
+    k5 = {r["dataset"]: r for r in stg if r["task"] == "5class"}
+    k3 = {r["dataset"]: r for r in stg if r["task"] == "3class"}
+    kci = lambda r: ci(r, auc="kappa", lo="kappa_lo", hi="kappa_hi")
+    add(
+        id="E16",
+        date=mdate(PA / "results" / "emg_stage_metrics.csv"),
+        question="Can chin EMG alone predict sleep stage on 30 s epochs?",
+        what=(
+            "SHHS1 and SHHS2, excluding sleep/wake-only studies. Features are the 1 s chin-EMG RMS envelope already stored "
+            "by analysis/patient_pass.py, aggregated over each 30 s epoch and scaled to that patient's event-free RMS "
+            "(median, p10, p90, IQR, SD, fraction high, fraction low). Class-weighted logistic regression. 5-class "
+            "W/N1/N2/N3/REM and 3-class W/NREM/REM. Same patient splits as the pre-apnea models (split_own; combined uses "
+            "split_comb)."
+        ),
+        evaluation=(
+            "Fit on train patients only. Test patients only for the reported metrics. Cohen's kappa with patient-bootstrap "
+            "95% CI (B=1000). Per-class F1. Confusion matrices."
+        ),
+        result=(
+            f"5-class kappa: SHHS1 {kci(k5['shhs1'])}, SHHS2 {kci(k5['shhs2'])}, pooled {kci(k5['combined'])}. "
+            f"SHHS2 per-class F1: W {f3(k5['shhs2']['f1_W'])}, REM {f3(k5['shhs2']['f1_REM'])}, "
+            f"N3 {f3(k5['shhs2']['f1_N3'])}, N2 {f3(k5['shhs2']['f1_N2'])}, N1 {f3(k5['shhs2']['f1_N1'])}. "
+            f"3-class kappa: SHHS1 {kci(k3['shhs1'])}, SHHS2 {kci(k3['shhs2'])}."
+        ),
+        why=(
+            "Chin EMG carries wake (high tone) and, more weakly, REM atonia. N1 and N2 are not separable from tone alone, "
+            "and balancing the classes stops the model from always calling N2. This is the stage confound in E05, measured "
+            "directly. It does not add a pre-apnea feature once stage is matched (v3)."
+        ),
+        status="current stand-alone finding. Not a replacement for the stage-matched pre-apnea result (E14).",
+        source=(
+            "analysis/emg_stage.py; pipeline_outputs/paper_analysis/tables/results/emg_stage_metrics.csv; "
+            "pipeline_outputs/paper_analysis/tables/results/emg_stage_confusion.csv; "
+            "pipeline_outputs/paper_analysis/figures/results/fig_emg_stage_shhs2_5class.png"
+        ),
+    )
+
+    mum = load(PA / "results" / "mu_pilot_metrics.csv")
+    muy = {r["window_sec"]: r for r in load(PA / "results" / "mu_pilot_yield.csv")}
+    mu_all = {r["window_sec"]: r for r in mum if r["slice"] == "all test windows"}
+    mu_other = [float(r["roc_auc"]) for r in mum if r["slice"] != "all test windows"]
+    add(
+        id="E17",
+        date=mdate(PA / "results" / "mu_pilot_metrics.csv"),
+        question="Do putative motor-unit features from one chin-EMG channel detect pre-apnea on the v3 windows?",
+        what=(
+            "Pilot, 50 SHHS2 patients (35/8/7 on the existing split), not scaled up. v3 windows at 10 s and 30 s. 60 Hz "
+            "notch, 20-50 Hz band-pass, 200 Hz, z-score. Convolutive extension R=16 and FastICA (at most 8 sources; M=300 "
+            "is impossible on one channel). Sources kept only if spike-versus-noise silhouette >= 0.6. 33 sEMG features "
+            "aggregated per window plus source count. Random forest."
+        ),
+        evaluation=(
+            "Patient-level split. Test-patient ROC-AUC with patient-bootstrap 95% CI. Also consolidated, strictest "
+            "(gap >= 120 s), and arousal-preceded slices. Yield of accepted sources by window and by stage."
+        ),
+        result=(
+            f"10 s: {float(muy['10.0']['pct_with_mu']):.1f}% of {int(float(muy['10.0']['windows']))} windows had a source "
+            f"(median best silhouette {f3(muy['10.0']['median_best_sil'])}, p90 {f3(muy['10.0']['p90_best_sil'])}); "
+            f"test ROC-AUC {ci(mu_all['10.0'])}. 30 s: {float(muy['30.0']['pct_with_mu']):.1f}% of "
+            f"{int(float(muy['30.0']['windows']))} windows; test ROC-AUC {ci(mu_all['30.0'])}. "
+            f"Strictest and arousal slices stay at {min(mu_other):.2f}-{max(mu_other):.2f}."
+        ),
+        why=(
+            "One bipolar channel does not support high-density motor-unit decomposition. FastICA sources do not clear the "
+            "silhouette cutoff, so the feature matrix is empty and the classifier is chance. Source count does not differ "
+            "meaningfully by stage."
+        ),
+        status="current pilot. Do not scale to SHHS1 or the full cohort.",
+        source=(
+            "analysis/mu_pilot.py; pipeline_outputs/paper_analysis/tables/results/mu_pilot_metrics.csv; "
+            "pipeline_outputs/paper_analysis/tables/results/mu_pilot_yield.csv; pipeline_outputs/pi_feedback_oct2026/task2_summary.md"
+        ),
+    )
+    add(  # literature review; no result table
+        id="E18",
+        date="2026-10-18",
+        question="What else can a single SHHS chin-EMG channel measure, besides the pre-apnea label?",
+        what=(
+            "Literature scan with DOIs: REM atonia, arousal bursts, inspiratory submental activity, ECG contamination, "
+            "snoring, bruxism, spectral features, motor units. Judged against one bipolar channel at 125 Hz."
+        ),
+        evaluation="No new model. Compared with Tasks 2 and 3 and the v3 pre-apnea results.",
+        result=(
+            "Supportable: REM atonia, wake tone, large bursts. Not supportable as a pre-apnea feature once stage is matched. "
+            "Not supportable from this lead: heart rate, snoring as a respiratory measure, bruxism criteria, motor-unit "
+            "decomposition."
+        ),
+        why=(
+            "Those other measurements need EEG, airflow, a microphone, masseter EMG, or a high-density grid. The chin lead "
+            "mostly repeats stage and arousal."
+        ),
+        status="current. Task 5 (respiratory channels) is the remaining open item.",
+        source="docs/chin_emg_literature.md; pipeline_outputs/pi_feedback_oct2026/task4_summary.md",
+    )
+
+    abl = load(OUT / "modality_ablation" / "ablation_metrics.csv")
+    e0 = load(OUT / "modality_ablation" / "ablation_metrics_e15def.csv")
+    e5 = load(OUT / "modality_ablation" / "ablation_metrics_e15def_h5.csv")
+    pc5 = load(OUT / "modality_ablation" / "ablation_paired_change_h5.csv")
+    ab = lambda cfg_, sl: pick(abl, config=cfg_, slice=sl)
+    A = "all test windows"
+    S = "strictest: consolidated, no event in previous 120 s"
+    eci = lambda rows, cfg_: ci(pick(rows, config=cfg_, slice=S), auc="auc")
+    dch = lambda cfg_: pick(pc5, config=cfg_, slice=S, events="matched events")
+    add(
+        id="E19",
+        date=mdate(OUT / "modality_ablation" / "ablation_metrics.csv"),
+        question="Do breathing, oxygen, heart, or brain signals add a pre-apnea warning beyond chin EMG?",
+        what=(
+            f"SHHS2, same v3 10 s windows and patient split ({ab('emg', A)['n_patients']} test patients). One small 1D "
+            "encoder per channel, concatenated. Missing channels masked. Configs: chin EMG; airflow+chest+abdomen; "
+            "chin+those; all plus SpO2, ECG, EEG. Separate Wang-style run: 90 s of the three respiratory signals to predict "
+            "an event in the next 30 s. Re-evaluated 2026-10-24 (no retraining) with the E15 slice definitions and with "
+            "positives moved 5 s before onset (analysis/modality_reeval.py)."
+        ),
+        evaluation=(
+            "Validation AUC for early stopping. Test ROC-AUC with patient-bootstrap 95% CI. Strictest as in E15: "
+            "within-stage AUC, consolidated positives with no event in the previous 120 s (or none that night) against "
+            "consolidated negatives, B=1000. 5 s change on matched events with a shared bootstrap."
+        ),
+        result=(
+            f"All windows: chin {ci(ab('emg', A))}, breathing {ci(ab('resp', A))}, chin+breathing {ci(ab('emg_resp', A))}, "
+            f"all signals {ci(ab('all', A))}; Wang 90 s {ci(ab('wang90', A))}. Strictest at onset: chin {eci(e0, 'emg')}, "
+            f"breathing {eci(e0, 'resp')}, chin+breathing {eci(e0, 'emg_resp')}, all {eci(e0, 'all')}. Strictest 5 s "
+            f"before onset: chin {eci(e5, 'emg')}, breathing {eci(e5, 'resp')}, chin+breathing {eci(e5, 'emg_resp')}, "
+            f"all {eci(e5, 'all')} (matched-event change: chin {float(dch('emg')['change']):+.3f}, breathing "
+            f"{float(dch('resp')['change']):+.3f}, all {float(dch('all')['change']):+.3f})."
+        ),
+        why=(
+            "Breathing's quiet-sleep advantage at onset is mostly the start of the event (a hypopnea is defined by the "
+            "airflow drop): 5 s earlier it is close to chin EMG. The full set (with SpO2, ECG, EEG) keeps a modest "
+            "quiet-sleep signal 5 s before onset; which channel carries it was not tested. The original strictest slice "
+            "(all negatives, plain AUC) hid this by comparing quiet-sleep positives with restless negatives."
+        ),
+        status=(
+            "current comparison, re-evaluated 2026-10-24. Main model stays chin EMG. Original strictest numbers "
+            "(ablation_metrics.csv) are superseded by ablation_metrics_e15def*.csv."
+        ),
+        source=(
+            "analysis/modality_ablation.py; analysis/modality_reeval.py; pipeline_outputs/modality_ablation/ablation_metrics.csv; "
+            "pipeline_outputs/modality_ablation/ablation_metrics_e15def.csv; "
+            "pipeline_outputs/modality_ablation/ablation_metrics_e15def_h5.csv; "
+            "pipeline_outputs/modality_ablation/ablation_paired_change_h5.csv; pipeline_outputs/pi_feedback_oct2026/task5_summary.md"
+        ),
+    )
+
+    add(**horizon_entry())
+
+    dest = OUT / "experiment_log"
+    dest.mkdir(parents=True, exist_ok=True)
+    cols = [
+        "id",
+        "date",
+        "question",
+        "what was done",
+        "evaluation",
+        "result",
+        "why we got this result",
+        "status",
+        "source",
+    ]
+    key_map = {
+        "id": "id",
+        "date": "date",
+        "question": "question",
+        "what was done": "what",
+        "evaluation": "evaluation",
+        "result": "result",
+        "why we got this result": "why",
+        "status": "status",
+        "source": "source",
+    }
+    csv_path = dest / "experiment_table.csv"
+    with csv_path.open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        for r in rows_out:
+            w.writerow({c: r[key_map[c]] for c in cols})
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "experiments"
+    header_fill = PatternFill("solid", fgColor="1F4E79")
+    header_font = Font(color="FFFFFF", bold=True)
+    for j, c in enumerate(cols, 1):
+        cell = ws.cell(1, j, c)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+    for i, r in enumerate(rows_out, 2):
+        for j, c in enumerate(cols, 1):
+            cell = ws.cell(i, j, r[key_map[c]])
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[i].height = 72
+    for j, width in enumerate([8, 12, 36, 42, 36, 52, 42, 36, 46], 1):
+        ws.column_dimensions[get_column_letter(j)].width = width
+    ws.auto_filter.ref = f"A1:I{len(rows_out)+1}"
+    ws.freeze_panes = "A2"
+    xlsx_path = dest / "experiment_table.xlsx"
+    wb.save(xlsx_path)
+
+    lines = [
+        "# Experiment log — chin-EMG pre-apnea",
+        "",
+        "One row per analysis. Numbers are read from the files named in `source`.",
+        "v2 rows are marked bug-affected when they use the six problems in",
+        "`pipeline_outputs/pi_packet_corrected/README_ERRATA.md`.",
+        "ROC-AUC is the preferred headline. v2 sensitivity was locked at 90% on the test set, so those operating-point metrics are not.",
+        "",
+        "| id | date | question | result | status |",
+        "|---|---|---|---|---|",
+    ]
+    for r in rows_out:
+        q = r["question"].replace("|", "/")
+        res = r["result"].replace("|", "/")
+        lines.append(f"| {r['id']} | {r['date']} | {q} | {res} | {r['status'].split('.')[0]} |")
+    lines += ["", "## Full rows", ""]
+    for r in rows_out:
+        lines += [
+            f"### {r['id']} — {r['question']}",
+            "",
+            f"- **Date:** {r['date']}",
+            f"- **What was done:** {r['what']}",
+            f"- **Evaluation:** {r['evaluation']}",
+            f"- **Result:** {r['result']}",
+            f"- **Why we got this result:** {r['why']}",
+            f"- **Status:** {r['status']}",
+            f"- **Source:** `{r['source']}`",
+            "",
+        ]
+    lines += [
+        "## What we learned",
+        "",
+        f"1. The v2 AUCs (about 0.65 on SHHS1 and 0.74 on SHHS2 at 10 s) are mostly sleep stage: a stage-only logistic regression reaches {ci(stage_s1)} and {ci(stage_s2)}, above the best chin-EMG CNN on the same windows.",
+        "2. Tuning the threshold on the test set forced every v2 report to 90% sensitivity and inflated specificity, accuracy, and F2. ROC-AUC and PR-AUC were not moved by that choice, but they were still computed on wake-heavy, partly post-event negatives.",
+        f"3. Stage-matched re-scoring of the same checkpoints drops 10 s AUC to about 0.59-0.63. Retraining under v3 (sleep only, 1:1 stage match, at least 15 s event-free) leaves every CNN at {cnn_lo:.3f}-{cnn_hi:.3f} and the random forest at {rf_lo:.3f}-{rf_hi:.3f}.",
+        f"4. What still separates is arousal, not apnea. About {float(v3_share_s1['auc'])*100:.0f}% of v3 positives follow an arousal and those reach AUC about {min(arousal_cnn):.2f}-{max(arousal_cnn):.2f}, while the strictest consolidated-sleep test is {strict_lo:.3f}-{strict_hi:.3f}. In consolidated sleep the change over the 90 s before an isolated event is {cons['Change -10..0 vs -90..-60 (median dB)']} dB (level in the last 10 s {cons['Level -10..0 s (dB)']} dB).",
+        f"5. The effect is neither shared nor stable: SHHS1 N2 I-squared is {float(meta_n2['I2_pct']):.1f}%, the 95% prediction interval crosses zero, and the within-person pre-event shift has ICC {f3(icc_shift['ICC_3_1'])} across visits. Changing the CNN does not change this.",
+        f"6. {horizon_learned()}",
+        "",
+    ]
+    md_path = dest / "experiment_table.md"
+    md_path.write_text("\n".join(lines))
+    print(f"rows {len(rows_out)}")
+    print(csv_path)
+    print(md_path)
+    print(xlsx_path)
+
+
+if __name__ == "__main__":
+    main()

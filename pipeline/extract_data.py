@@ -59,15 +59,20 @@ def main() -> None:
     paths = CONFIG.paths
     paths.ensure_dirs()
 
-    # Prefer root-level zips; fall back to data/SHHS2 Annotations.zip if present.
+    # Prefer root-level / data/ zips; also accept MAK Drive download names.
+    mak_dataset_dir = Path("/Volumes/MAK Drive/kite shhs2 dataset")
     dataset_candidates = [
         paths.project_root / "SHHS2_Dataset.zip",
         paths.data_dir / "SHHS2_Dataset.zip",
+        paths.data_dir / "shhs2.zip",
+        mak_dataset_dir / "shhs2.zip",
     ]
     annot_candidates = [
         paths.project_root / "SHHS2_Annotation.zip",
         paths.data_dir / "SHHS2 Annotations.zip",
         paths.data_dir / "SHHS2_Annotation.zip",
+        paths.data_dir / "annotations.zip",
+        mak_dataset_dir / "annotations.zip",
     ]
     dataset_zip_path = next((p for p in dataset_candidates if p.exists()), dataset_candidates[0])
     annotation_zip_path = next((p for p in annot_candidates if p.exists()), annot_candidates[0])
