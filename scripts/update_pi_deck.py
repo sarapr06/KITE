@@ -105,6 +105,8 @@ def refresh_other_signals(prs) -> None:
     e5 = pd.read_csv(ma / "ablation_metrics_e15def_h5.csv").set_index(["config", "slice"]).auc
     q0 = lambda c: e0[(c, STRICT)]
     q5 = lambda c: e5[(c, STRICT)]
+    sig = pd.read_csv(ma / "signals_metrics.csv")
+    sig = sig[sig.slice == STRICT].set_index(["config", "horizon_sec"]).auc
     for s in prs.slides:
         title = s.shapes[0].text_frame.text if s.shapes[0].has_text_frame else ""
         if title.startswith("Adding other signals"):
@@ -117,13 +119,14 @@ def refresh_other_signals(prs) -> None:
                 "5 seconds before.",
                 f"All of those plus oxygen, ECG, and EEG: {avg['all']:.2f}; quiet sleep {q0('all'):.2f}, still "
                 f"{q5('all'):.2f} at 5 seconds before.",
-                "In quiet sleep, only the full set keeps a modest signal before the event.",
+                f"In quiet sleep, the signal comes from EEG ({sig[('eeg', 5.0)]:.2f} alone) and oxygen "
+                f"({sig[('spo2', 5.0)]:.2f}), 5 seconds before the event. ECG adds nothing.",
             ])
         if title.startswith("Recommendation"):
             for par in s.shapes[1].text_frame.paragraphs:
                 for r in par.runs:
-                    if r.text.startswith("If the goal is a real warning"):
-                        r.text = ("If the goal is a real warning, test the full signal set next, with windows that end "
+                    if r.text.startswith("If the goal is a real warning"):  # idempotent: matches old and new text
+                        r.text = ("If the goal is a real warning, test EEG and oxygen next, with windows that end "
                                   "before the event, and keep the quiet-sleep result in the same table.")
 
 

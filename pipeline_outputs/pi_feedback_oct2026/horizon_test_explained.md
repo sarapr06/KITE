@@ -221,7 +221,35 @@ Small one-network-per-signal models (not the image networks above), strictest te
 Breathing's quiet-sleep advantage at the event start is mostly the start of the event itself (a hypopnea is defined
 by the fall in airflow): 5 s earlier, breathing (0.554) is close to the chin
 (0.534). The full set with oxygen, ECG and EEG keeps 0.616 5 s before the event;
-which of those signals carries it was not tested.
+6.4 shows where that comes from.
+
+### 6.4 Which signal carries it (E21)
+
+The same small models were trained on each of oxygen, ECG and EEG alone (with the chin re-trained as a reference),
+on the full set, and on the full set with one of oxygen, ECG or EEG removed; three training runs (seeds) each, with
+the three runs' scores averaged per window. Strictest test, within-stage AUC [95% CI]:
+
+| Signal | At the event start | 5 s before |
+|---|---|---|
+| EEG | 0.605 [0.588-0.622] | 0.612 [0.595-0.629] |
+| Oxygen (SpO2) | 0.588 [0.573-0.605] | 0.581 [0.566-0.596] |
+| Chin EMG | 0.540 [0.523-0.556] | 0.535 [0.517-0.551] |
+| ECG | 0.495 [0.477-0.512] | 0.493 [0.474-0.512] |
+| Full set | 0.656 [0.639-0.673] | 0.623 [0.605-0.639] |
+
+The *contribution* of a signal is the full set's AUC minus the AUC without it, on the same windows (paired bootstrap):
+
+| Signal removed | Contribution at the event start | Contribution 5 s before | Holm p (5 s) |
+|---|---|---|---|
+| EEG | +0.029 [+0.020 to +0.037] | +0.026 [+0.017 to +0.034] | < 0.001 |
+| Oxygen | +0.023 [+0.012 to +0.034] | +0.019 [+0.008 to +0.030] | < 0.001 |
+| ECG | +0.004 [+0.001 to +0.007] | -0.004 [-0.007 to +0.000] | 0.792 |
+
+The brain signal (EEG) and oxygen each carry a quiet-sleep signal that does not fade when the window ends 5 s early,
+so it is not the start of the event; the heart signal (ECG) carries none. Training runs agree closely (largest
+seed-to-seed range 0.018). Where it comes from was not tested: EEG may show changes within a sleep stage
+(lighter sleep, events too small to be scored as arousals), and oxygen may fall slightly with breathing changes too
+small to be scored as an event.
 
 ## 7. What it means
 
@@ -260,13 +288,14 @@ which of those signals carries it was not tested.
 | Shifted windows and build checks | `cache/v3_horizon{h}/` (`build_log.jsonl` has the per-recording checks) |
 | Experiment log (entry E20) | `pipeline_outputs/experiment_log/experiment_table.md` (`.csv`, `.xlsx`), rebuilt by `scripts/build_experiment_log.py` |
 | Note and slides for the PI | `pipeline_outputs/pi_feedback_oct2026/NOTE_TO_PI_corrected.md`, `pi_update_corrected.pptx` (slides 4, 6, 9, 11) |
+| Single-signal and drop-one models (E21) | `pipeline_outputs/modality_ablation/signals_metrics.csv`, `signals_paired.csv`, `signals/` |
 | Other signals (E19) re-scored | `pipeline_outputs/modality_ablation/ablation_metrics_e15def.csv`, `_e15def_h5.csv`, `ablation_paired_change_h5.csv`, `reeval/` |
 | Run log | `pipeline_outputs/v3_horizon5.log` |
 
 **Code:** `pipeline/windows_v3.py` (horizon option), `pipeline/representations/scalogram.py` (precision),
 `analysis/v3_scores.py` (person-level bootstrap, strictest fix), `analysis/v3_horizon.py` (this test),
 `analysis/fig_horizon.py` (figure), `scripts/write_horizon5_summary.py`, `scripts/write_horizon_explainer.py`,
-`scripts/build_experiment_log.py`, `scripts/update_pi_deck.py`, `scripts/update_pi_note.py`, `analysis/modality_reeval.py`.
+`scripts/build_experiment_log.py`, `scripts/update_pi_deck.py`, `scripts/update_pi_note.py`, `analysis/modality_reeval.py`, `analysis/modality_signals.py`.
 
 ## 10. How to reproduce it
 

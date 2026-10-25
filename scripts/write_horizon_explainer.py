@@ -85,6 +85,29 @@ def main() -> None:
     n_e19 = int(pd.read_parquet(ma / "reeval" / "window_meta.parquet").record.nunique())
     e19_repro = float(pd.read_csv(ma / "reeval" / "reproduction_checks.csv").abs_diff.max())
 
+    sm = pd.read_csv(ma / "signals_metrics.csv")
+    sm_s = sm[sm.slice == STRICT].set_index(["config", "horizon_sec"])
+    sig_span = float((sm_s.seed_max - sm_s.seed_min).max())
+    spc = pd.read_csv(ma / "signals_paired.csv")
+
+    def sig_table():
+        lab = {"eeg": "EEG", "spo2": "Oxygen (SpO2)", "emg": "Chin EMG", "ecg": "ECG", "all": "Full set"}
+        rows = ["| Signal | At the event start | 5 s before |", "|---|---|---|"]
+        for c_, l_ in lab.items():
+            a, b = sm_s.loc[(c_, 0.0)], sm_s.loc[(c_, 5.0)]
+            rows.append(f"| {l_} | {ci(a.auc, a.lo, a.hi)} | {ci(b.auc, b.lo, b.hi)} |")
+        return "\n".join(rows)
+
+    def drop_table():
+        rows = ["| Signal removed | Contribution at the event start | Contribution 5 s before | Holm p (5 s) |",
+                "|---|---|---|---|"]
+        for x, l_ in (("eeg", "EEG"), ("spo2", "Oxygen"), ("ecg", "ECG")):
+            r0 = spc[(spc.config == f"all vs all_no_{x}") & (spc.slice == STRICT) & (spc.horizon_sec == 0)].iloc[0]
+            r5 = spc[(spc.config == f"all vs all_no_{x}") & (spc.slice == STRICT) & (spc.horizon_sec == 5)].iloc[0]
+            pf = "< 0.001" if r5.p_holm < 0.001 else f"{r5.p_holm:.3f}"
+            rows.append(f"| {l_} | {chg(r0.change, r0.lo, r0.hi)} | {chg(r5.change, r5.lo, r5.hi)} | {pf} |")
+        return "\n".join(rows)
+
     def e19_table():
         lab = {"emg": "Chin only", "resp": "Breathing (airflow, chest, abdomen)", "emg_resp": "Chin + breathing",
                "all": "All: + oxygen, ECG, EEG"}
@@ -296,7 +319,25 @@ Small one-network-per-signal models (not the image networks above), strictest te
 Breathing's quiet-sleep advantage at the event start is mostly the start of the event itself (a hypopnea is defined
 by the fall in airflow): 5 s earlier, breathing ({e5[('resp', STRICT)]:.3f}) is close to the chin
 ({e5[('emg', STRICT)]:.3f}). The full set with oxygen, ECG and EEG keeps {e5[('all', STRICT)]:.3f} 5 s before the event;
-which of those signals carries it was not tested.
+6.4 shows where that comes from.
+
+### 6.4 Which signal carries it (E21)
+
+The same small models were trained on each of oxygen, ECG and EEG alone (with the chin re-trained as a reference),
+on the full set, and on the full set with one of oxygen, ECG or EEG removed; three training runs (seeds) each, with
+the three runs' scores averaged per window. Strictest test, within-stage AUC [95% CI]:
+
+{sig_table()}
+
+The *contribution* of a signal is the full set's AUC minus the AUC without it, on the same windows (paired bootstrap):
+
+{drop_table()}
+
+The brain signal (EEG) and oxygen each carry a quiet-sleep signal that does not fade when the window ends 5 s early,
+so it is not the start of the event; the heart signal (ECG) carries none. Training runs agree closely (largest
+seed-to-seed range {sig_span:.3f}). Where it comes from was not tested: EEG may show changes within a sleep stage
+(lighter sleep, events too small to be scored as arousals), and oxygen may fall slightly with breathing changes too
+small to be scored as an event.
 
 ## 7. What it means
 
@@ -335,13 +376,14 @@ which of those signals carries it was not tested.
 | Shifted windows and build checks | `cache/v3_horizon{{h}}/` (`build_log.jsonl` has the per-recording checks) |
 | Experiment log (entry E20) | `pipeline_outputs/experiment_log/experiment_table.md` (`.csv`, `.xlsx`), rebuilt by `scripts/build_experiment_log.py` |
 | Note and slides for the PI | `pipeline_outputs/pi_feedback_oct2026/NOTE_TO_PI_corrected.md`, `pi_update_corrected.pptx` (slides 4, 6, 9, 11) |
+| Single-signal and drop-one models (E21) | `pipeline_outputs/modality_ablation/signals_metrics.csv`, `signals_paired.csv`, `signals/` |
 | Other signals (E19) re-scored | `pipeline_outputs/modality_ablation/ablation_metrics_e15def.csv`, `_e15def_h5.csv`, `ablation_paired_change_h5.csv`, `reeval/` |
 | Run log | `pipeline_outputs/v3_horizon5.log` |
 
 **Code:** `pipeline/windows_v3.py` (horizon option), `pipeline/representations/scalogram.py` (precision),
 `analysis/v3_scores.py` (person-level bootstrap, strictest fix), `analysis/v3_horizon.py` (this test),
 `analysis/fig_horizon.py` (figure), `scripts/write_horizon5_summary.py`, `scripts/write_horizon_explainer.py`,
-`scripts/build_experiment_log.py`, `scripts/update_pi_deck.py`, `scripts/update_pi_note.py`, `analysis/modality_reeval.py`.
+`scripts/build_experiment_log.py`, `scripts/update_pi_deck.py`, `scripts/update_pi_note.py`, `analysis/modality_reeval.py`, `analysis/modality_signals.py`.
 
 ## 10. How to reproduce it
 

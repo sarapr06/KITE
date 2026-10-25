@@ -29,6 +29,8 @@ def main() -> None:
     e0 = pd.read_csv(MA / "ablation_metrics_e15def.csv").set_index(["config", "slice"]).auc
     e5 = pd.read_csv(MA / "ablation_metrics_e15def_h5.csv").set_index(["config", "slice"]).auc
     avg = old[old.slice == "all test windows"].set_index("config").roc_auc
+    sig = pd.read_csv(MA / "signals_metrics.csv")
+    sig = sig[sig.slice == STRICT].set_index(["config", "horizon_sec"]).auc
     rows = [("emg", "Chin muscle only"), ("resp", "Breathing (airflow, chest, abdomen)"),
             ("emg_resp", "Chin + breathing"), ("all", "Those, plus oxygen, ECG, and EEG")]
     table = "\n".join(f"| {label} | {avg[c]:.2f} | {e0[(c, STRICT)]:.2f} | {e5[(c, STRICT)]:.2f} | {e0[(c, AROUSAL)]:.2f} |"
@@ -44,13 +46,15 @@ On visit 2, same fair 10-second windows, a small model per signal (scored the sa
 Breathing looks helpful in quiet sleep when the window ends at the event ({e0[('resp', STRICT)]:.2f}), but most of that is
 the start of the event itself: a hypopnea is defined by the drop in airflow. Ending the window 5 seconds earlier brings
 breathing down to {e5[('resp', STRICT)]:.2f}, close to the chin's {e5[('emg', STRICT)]:.2f}. The full set, with oxygen,
-ECG and EEG, keeps {e5[('all', STRICT)]:.2f} even 5 seconds early; which of those signals carries it has not been tested. A
-published setup that uses 90 seconds of breathing to predict the next 30 seconds scored {avg['wang90']:.2f} here. That
+ECG and EEG, keeps {e5[('all', STRICT)]:.2f} even 5 seconds early. Training each signal on its own (three runs each) shows
+where that comes from: the brain signal (EEG) scores {sig[('eeg', 5.0)]:.2f} and oxygen {sig[('spo2', 5.0)]:.2f} in quiet
+sleep 5 seconds before the event, while the heart signal (ECG) is at chance ({sig[('ecg', 5.0)]:.2f}); taking EEG or oxygen
+out of the full set lowers it, taking ECG out does not. A published setup that uses 90 seconds of breathing to predict the next 30 seconds scored {avg['wang90']:.2f} here. That
 paper's "above 81% accuracy" was a different dataset and a different statistic.
 
 """
-    rec = ("If the goal is a real warning, the next experiment is the full signal set (oxygen, ECG and EEG with breathing), "
-           "tested with windows that end before the event and reported beside this hard test, not instead of it.")
+    rec = ("If the goal is a real warning, the next experiment is EEG and oxygen (with breathing), tested with windows that "
+           "end before the event and reported beside this hard test, not instead of it. ECG can be left out.")
     t = NOTE.read_text()
     t, n1 = re.subn(r"## Adding other signals\n\n.*?(?=## Recommendation)", section, t, flags=re.S)
     t, n2 = re.subn(r"If the goal is a real warning, the next experiment is [^\n]*", rec, t)

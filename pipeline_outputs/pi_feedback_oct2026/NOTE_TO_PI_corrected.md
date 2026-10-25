@@ -57,12 +57,14 @@ On visit 2, same fair 10-second windows, a small model per signal (scored the sa
 Breathing looks helpful in quiet sleep when the window ends at the event (0.59), but most of that is
 the start of the event itself: a hypopnea is defined by the drop in airflow. Ending the window 5 seconds earlier brings
 breathing down to 0.55, close to the chin's 0.53. The full set, with oxygen,
-ECG and EEG, keeps 0.62 even 5 seconds early; which of those signals carries it has not been tested. A
-published setup that uses 90 seconds of breathing to predict the next 30 seconds scored 0.72 here. That
+ECG and EEG, keeps 0.62 even 5 seconds early. Training each signal on its own (three runs each) shows
+where that comes from: the brain signal (EEG) scores 0.61 and oxygen 0.58 in quiet
+sleep 5 seconds before the event, while the heart signal (ECG) is at chance (0.49); taking EEG or oxygen
+out of the full set lowers it, taking ECG out does not. A published setup that uses 90 seconds of breathing to predict the next 30 seconds scored 0.72 here. That
 paper's "above 81% accuracy" was a different dataset and a different statistic.
 
 ## Recommendation
 
-Keep chin muscle as the main model, and always show it next to the stage-matched result. Do not describe it as a pre-apnea detector. The honest statement is that chin muscle carries sleep stage and awakening, and almost no additional warning before an isolated event. If the goal is a real warning, the next experiment is the full signal set (oxygen, ECG and EEG with breathing), tested with windows that end before the event and reported beside this hard test, not instead of it.
+Keep chin muscle as the main model, and always show it next to the stage-matched result. Do not describe it as a pre-apnea detector. The honest statement is that chin muscle carries sleep stage and awakening, and almost no additional warning before an isolated event. If the goal is a real warning, the next experiment is EEG and oxygen (with breathing), tested with windows that end before the event and reported beside this hard test, not instead of it. ECG can be left out.
 
 The slides are in `pipeline_outputs/pi_feedback_oct2026/pi_update_corrected.pptx`. The detailed tables are in `pipeline_outputs/experiment_log/` and `pipeline_outputs/pi_feedback_oct2026/`.

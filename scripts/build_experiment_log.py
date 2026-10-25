@@ -747,6 +747,45 @@ def main() -> None:
 
     add(**horizon_entry())
 
+    sm = load(OUT / "modality_ablation" / "signals_metrics.csv")
+    sp = load(OUT / "modality_ablation" / "signals_paired.csv")
+    sv = lambda c, h: ci(pick(sm, config=c, slice=S, horizon_sec=h), auc="auc")
+    drop = lambda x: pick(sp, config=f"all vs all_no_{x}", slice=S, horizon_sec="5.0")
+    dci = lambda r: f"{float(r['change']):+.3f} [{float(r['lo']):+.3f} to {float(r['hi']):+.3f}]"
+    seed_span = max(float(r["seed_max"]) - float(r["seed_min"]) for r in sm if r["seed_max"])
+    add(
+        id="E21",
+        date=mdate(OUT / "modality_ablation" / "signals_metrics.csv"),
+        question="Which of oxygen, ECG and EEG carries the full set's quiet-sleep signal (E19)?",
+        what=(
+            "SHHS2, same cached v3 windows and split as E19, same recipe (LateFusion, Adam 1e-3, batch 64, <= 6 epochs, "
+            "early stopping on validation AUC). Models on SpO2, ECG, EEG and chin EMG alone, the full set, and the full "
+            "set minus each of SpO2, ECG, EEG; 3 seeds each, scores averaged per window. Windows ending at onset and "
+            "positives moved 5 s earlier (same negatives)."
+        ),
+        evaluation=(
+            "E15 strictest test (within-stage AUC, consolidated negatives, person bootstrap B=1000). Contribution of a "
+            "signal = AUC(full) - AUC(full without it) on the same windows, shared bootstrap; Holm over all tests."
+        ),
+        result=(
+            f"Strictest, alone, at onset / 5 s before: EEG {sv('eeg', '0.0')} / {sv('eeg', '5.0')}; SpO2 "
+            f"{sv('spo2', '0.0')} / {sv('spo2', '5.0')}; chin {sv('emg', '0.0')} / {sv('emg', '5.0')}; ECG "
+            f"{sv('ecg', '0.0')} / {sv('ecg', '5.0')}; full set {sv('all', '0.0')} / {sv('all', '5.0')}. Contribution at "
+            f"5 s: EEG {dci(drop('eeg'))}, SpO2 {dci(drop('spo2'))}, ECG {dci(drop('ecg'))}. Largest seed-to-seed range "
+            f"{seed_span:.3f}."
+        ),
+        why=(
+            "EEG and oxygen each carry a quiet-sleep signal that does not fade when the window ends 5 s early, so it is "
+            "not the event onset; ECG carries none. Possible sources (not tested): sub-threshold arousal or sleep-depth "
+            "changes within a stage in the EEG, and unscored flow limitation lowering SpO2 before a scored event."
+        ),
+        status="current. The full set's quiet-sleep signal is EEG plus SpO2.",
+        source=(
+            "analysis/modality_signals.py; pipeline_outputs/modality_ablation/signals_metrics.csv; "
+            "pipeline_outputs/modality_ablation/signals_paired.csv; pipeline_outputs/modality_ablation/signals/"
+        ),
+    )
+
     dest = OUT / "experiment_log"
     dest.mkdir(parents=True, exist_ok=True)
     cols = [

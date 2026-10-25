@@ -43,6 +43,7 @@ SHHS1 EMG is 125 Hz resampled to 128 Hz; the v2 sweep trained 5 epochs.
 | `v3_scores.py` | v3 test scores, ROC-AUC with person-level bootstrap, context strata (E14, E15) |
 | `v3_horizon.py` | onset-timing test: v3 checkpoints on positives that end h s before onset (build, score, eval, paired change, sweep; E20) |
 | `fig_horizon.py` | horizon-sweep figure (`fig_horizon_sweep`, slide version `_strict`) |
+| `modality_signals.py` | oxygen, ECG, EEG alone and dropped from the full set, 3 seeds, strictest test at onset and 5 s before (E21) |
 | `modality_reeval.py` | E19 channel ablation re-scored with the E15 slice definitions, at onset and 5 s before (no retraining) |
 
 ## Run order
