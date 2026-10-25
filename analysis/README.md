@@ -45,6 +45,8 @@ SHHS1 EMG is 125 Hz resampled to 128 Hz; the v2 sweep trained 5 epochs.
 | `fig_horizon.py` | horizon-sweep figure (`fig_horizon_sweep`, slide version `_strict`) |
 | `modality_signals.py` | oxygen, ECG, EEG alone and dropped from the full set, 3 seeds, strictest test at onset and 5 s before (E21) |
 | `modality_reeval.py` | E19 channel ablation re-scored with the E15 slice definitions, at onset and 5 s before (no retraining) |
+| `modality_cohort.py` | E19/E21 configs on SHHS1 and SHHS2 from one code path (E22), and small models trained on windows ending 5 s before onset (E23) |
+| `retrain_cnn.py` | chin EfficientNet re-trained 5 s before onset (E23) and on arousal-matched windows (`windows_v3` context option, E24), plus a plain re-run |
 
 ## Run order
 
@@ -73,7 +75,15 @@ done
 python -m analysis.v3_horizon --phase sweep
 python -m analysis.fig_horizon
 python scripts/write_horizon5_summary.py; python scripts/write_horizon_explainer.py
-python scripts/build_experiment_log.py; python scripts/update_pi_deck.py
+for c in shhs2 shhs1; do                               # both visits, early training, arousal matching (E22-E24)
+  python -m analysis.modality_cohort --phase build --cohort $c --workers 6
+  python -m analysis.modality_cohort --phase train --cohort $c --device mps
+  python -m analysis.retrain_cnn --phase build --cohort $c --workers 4
+  for v in h5 ctx h0rerun; do python -m analysis.retrain_cnn --phase train --cohort $c --variant $v --device mps; done
+  python -m analysis.retrain_cnn --phase score --cohort $c --device mps
+done                                                  # (h0rerun was run on SHHS2 only)
+python -m analysis.modality_cohort --phase eval; python -m analysis.retrain_cnn --phase eval
+python scripts/build_experiment_log.py; python scripts/update_pi_deck.py; python scripts/update_pi_note.py
 ```
 
 ## Statistical conventions

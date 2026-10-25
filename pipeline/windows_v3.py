@@ -27,13 +27,20 @@ hand-scored onset that is a few seconds late cannot put the event inside the
 window. The ``min_prev_gap_sec`` rule still applies before the window start,
 so a positive needs W + horizon + gap event-free seconds before onset.
 Negatives do not depend on it.
+
+``context`` (default None) is an optional function of the window end time
+(seconds) returning a label such as the pre-event context of
+``analysis.common.pre_event_context`` (arousal / wake / consolidated / other).
+When given, each positive is paired with a negative of the same stage *and*
+the same label, so a cue that precedes the window (an arousal burst) is
+equally common in both classes. Without it the sampler is unchanged.
 """
 from __future__ import annotations
 
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Dict, List, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 
@@ -141,18 +148,24 @@ def extract_windows_v3(
     cfg: Config,
     rng: np.random.Generator,
     horizon_sec: float = 0.0,
+    context: Optional[Callable[[float], str]] = None,
 ) -> List[V3Window]:
-    """Stage-matched, patient-balanced windows: positives first, then negatives."""
+    """Stage-matched (and optionally context-matched), patient-balanced windows: positives first, then negatives."""
     positives, negatives = _candidates(n_samples, fs, events, hypnogram, cfg, rng, horizon_sec)
     cap = cfg.window.max_pairs_per_patient
     if cfg.window.stage_match:
+        if context is None:
+            key = lambda w: w.stage
+        else:
+            W = float(cfg.window.window_sec)
+            key = lambda w: (w.stage, context(w.t_start + W))
         pos_by, neg_by = defaultdict(list), defaultdict(list)
         for w in positives:
-            pos_by[w.stage].append(w)
+            pos_by[key(w)].append(w)
         for w in negatives:
-            neg_by[w.stage].append(w)
+            neg_by[key(w)].append(w)
         pairs = []
-        for stage in sorted(pos_by):
+        for stage in sorted(pos_by):  # a stage, or (stage, context)
             P, N = pos_by[stage], neg_by.get(stage, [])
             k = min(len(P), len(N))
             if k == 0:

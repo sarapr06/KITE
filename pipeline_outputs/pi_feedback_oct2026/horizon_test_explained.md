@@ -251,6 +251,93 @@ seed-to-seed range 0.018). Where it comes from was not tested: EEG may show chan
 (lighter sleep, events too small to be scored as arousals), and oxygen may fall slightly with breathing changes too
 small to be scored as an event.
 
+### 6.5 Both visits (E22)
+
+E19 and E21 used visit 2 only. The same small models (three seeds each) were trained and tested separately on visit 1
+and on visit 2, from one program; the visit-2 windows were rebuilt and are identical, bit for bit, to the ones used
+before. Strictest test, within-stage AUC [95% CI]:
+
+| Signal | Visit 1, at the start | Visit 1, 5 s before | Visit 2, at the start | Visit 2, 5 s before |
+|---|---|---|---|---|
+| EEG | 0.635 [0.623-0.647] | 0.630 [0.618-0.643] | 0.603 [0.587-0.620] | 0.610 [0.593-0.626] |
+| Oxygen (SpO2) | 0.632 [0.620-0.645] | 0.628 [0.615-0.639] | 0.589 [0.573-0.605] | 0.582 [0.567-0.597] |
+| Breathing | 0.677 [0.665-0.689] | 0.590 [0.579-0.603] | 0.594 [0.574-0.612] | 0.551 [0.532-0.570] |
+| Chin EMG | 0.539 [0.527-0.551] | 0.535 [0.523-0.547] | 0.541 [0.525-0.558] | 0.536 [0.518-0.552] |
+| ECG | 0.524 [0.511-0.536] | 0.522 [0.509-0.534] | 0.494 [0.476-0.512] | 0.492 [0.473-0.512] |
+| Full set | 0.740 [0.729-0.751] | 0.680 [0.669-0.692] | 0.655 [0.639-0.672] | 0.622 [0.605-0.637] |
+
+Contribution of each signal to the full set, 5 s before the start (paired bootstrap, Holm-corrected):
+
+| Signal removed | Visit 1, 5 s before | Holm p | Visit 2, 5 s before | Holm p |
+|---|---|---|---|---|
+| EEG | +0.020 [+0.016 to +0.025] | < 0.001 | +0.025 [+0.016 to +0.033] | < 0.001 |
+| Oxygen | +0.042 [+0.033 to +0.051] | < 0.001 | +0.020 [+0.009 to +0.032] | < 0.001 |
+| ECG | +0.002 [-0.001 to +0.004] | 1.000 | -0.004 [-0.007 to +0.000] | 1.000 |
+
+The visit-2 pattern holds on visit 1: EEG and oxygen keep their quiet-sleep signal when the window ends 5 s early,
+breathing loses most of its advantage, the chin stays near 0.54 and ECG adds nothing. Training runs agree to within
+0.033 AUC.
+
+### 6.6 Training on windows that end before the start (E23)
+
+The models above were trained on windows that end at the start and only *tested* 5 s earlier. Here the training and
+validation positives were also moved 5 s earlier (negatives unchanged) and the models re-trained, to see whether a
+model built for an early warning does better. Both models are scored on the same 5-s test windows; strictest test:
+
+| Model | Visit | Trained at the start | Trained 5 s before | Difference [95% CI] | Holm p |
+|---|---|---|---|---|---|
+| Chin EMG (small) | Visit 1 | 0.535 | 0.535 | +0.000 [-0.002 to +0.003] | 1.000 |
+| Chin EMG (small) | Visit 2 | 0.536 | 0.536 | +0.000 [-0.003 to +0.003] | 1.000 |
+| Breathing | Visit 1 | 0.590 | 0.628 | +0.037 [+0.026 to +0.048] | < 0.001 |
+| Breathing | Visit 2 | 0.551 | 0.565 | +0.013 [+0.001 to +0.026] | 0.560 |
+| Oxygen | Visit 1 | 0.628 | 0.634 | +0.006 [+0.004 to +0.008] | < 0.001 |
+| Oxygen | Visit 2 | 0.582 | 0.584 | +0.002 [-0.001 to +0.006] | 1.000 |
+| EEG | Visit 1 | 0.630 | 0.628 | -0.002 [-0.005 to +0.001] | 1.000 |
+| EEG | Visit 2 | 0.610 | 0.609 | -0.001 [-0.008 to +0.007] | 1.000 |
+| Full set | Visit 1 | 0.680 | 0.704 | +0.024 [+0.016 to +0.032] | < 0.001 |
+| Full set | Visit 2 | 0.622 | 0.631 | +0.010 [+0.001 to +0.019] | 0.540 |
+| Chin EMG EfficientNet | Visit 1 | 0.551 | 0.549 | -0.003 [-0.010 to +0.004] | 1.000 |
+| Chin EMG EfficientNet | Visit 2 | 0.530 | 0.551 | +0.022 [+0.005 to +0.038] | 0.180 |
+| EfficientNet, plain re-run (yardstick) | Visit 2 | 0.530 | 0.536 | +0.006 [-0.004 to +0.016] | 1.000 |
+
+The last rows are the yardstick: re-training the chin EfficientNet with nothing changed moves the score by about this
+much on its own. The chin EMG learns the same thing whichever end point it is trained on; oxygen and EEG barely
+change, because their signal does not depend on the event start. Breathing (and so the full set) gains at 5 s on
+visit 1 (on visit 2 the gain is smaller and does not survive the Holm correction), so some of breathing's early
+signal is only found when the model is trained for it.
+
+### 6.7 Arousal matched in the sampler (E24)
+
+About a fifth of v3 positive windows follow a brief awakening (arousal), and those are the easy ones (E15). The window
+code gained an option to pair each positive with a negative of the same sleep stage **and** the same "what came just
+before" label (arousal in the previous 20 s, wake in the previous 30 s, quiet for 90 s, or other). All windows were
+rebuilt on both visits and the chin EfficientNet re-trained.
+
+| Visit | Positives, v3 | Positives, arousal-matched | After an arousal, v3 | After an arousal, matched |
+|---|---|---|---|---|
+| Visit 1 | 214494 | 210707 | 47844 | 36580 |
+| Visit 2 | 96246 | 94943 | 21619 | 17909 |
+
+Within-stage AUC [95% CI] except the all-windows rows (plain AUC):
+
+| Test | Model | Visit 1 | Visit 2 |
+|---|---|---|---|
+| v3 test, all windows | original | 0.610 [0.604-0.617] | 0.605 [0.596-0.614] |
+| v3 test, all windows | re-trained on matched windows | 0.586 [0.579-0.591] | 0.587 [0.579-0.596] |
+| Arousal-matched test, all windows | original | 0.569 [0.564-0.575] | 0.575 [0.567-0.584] |
+| Arousal-matched test, all windows | re-trained on matched windows | 0.564 [0.558-0.570] | 0.575 [0.567-0.584] |
+| Arousal-matched test, strictest | original | 0.558 [0.547-0.569] | 0.557 [0.542-0.574] |
+| Arousal-matched test, strictest | re-trained on matched windows | 0.538 [0.527-0.549] | 0.535 [0.520-0.550] |
+| Arousal-matched test, after an arousal vs after an arousal | original | 0.574 [0.562-0.587] | 0.592 [0.576-0.611] |
+| Arousal-matched test, after an arousal vs after an arousal | re-trained on matched windows | 0.581 [0.569-0.593] | 0.612 [0.596-0.629] |
+| v3 test, after an arousal vs quiet sleep | original | 0.793 [0.784-0.803] | 0.764 [0.749-0.779] |
+| v3 test, after an arousal vs quiet sleep | re-trained on matched windows | 0.689 [0.678-0.700] | 0.661 [0.644-0.678] |
+
+Matching the test set alone lowers the original model's all-window score (0.610 to 0.569 on visit 1,
+0.605 to 0.575 on visit 2): that part of the v3 score was the arousal burst. The re-trained model leans less on
+arousals but does not find a better quiet-sleep signal (strictest change -0.020 [-0.030 to -0.011] on visit 1,
+-0.022 [-0.035 to -0.010] on visit 2).
+
 ## 7. What it means
 
 1. **The original numbers were a little too high.** Part of the at-onset score comes from the last second or so before
@@ -261,18 +348,23 @@ small to be scored as an event.
    0.525 to 0.550 at 10 s).
 3. **What this test cannot tell apart.** A drop in the first second fits "the event start was in the window", but it
    also fits a real warning sign that only appears in the final second. The data cannot separate those two.
+4. **It holds up under the follow-up checks.** Training the models for an early warning (6.6) or removing the arousal
+   shortcut from the sampler (6.7) does not make the chin EMG better in quiet sleep, and the other-signal result
+   (EEG and oxygen carry a signal 5 s ahead, ECG does not) is the same on both visits (6.5).
 
 ## 8. Limitations
 
-* **No retraining.** The models were trained on windows ending at the start and only tested on earlier windows. A
-  model trained on earlier windows might do a little better at those gaps. This test answers "were the reported
-  numbers inflated by the event start?", not "what is the best possible early warning?".
+* **Re-training was done for one gap (5 s) and one image network (EfficientNet).** The other networks and gaps were
+  only tested, not re-trained, and each re-trained network is one training run (the plain re-run in 6.6 shows the
+  size of run-to-run changes).
 * **One way of scoring events.** SHHS hypopnea scoring rules and technicians' timing set where "the start" is; other
   datasets may differ.
 * **Hypopneas dominate** (94.2% of the combined test positives), so apnea-specific statements are weak.
 * **Window context** (arousal, wake, quiet) is judged at the end of the window, so at larger gaps an arousal in the gap
   between window and event is not counted.
-* **E19** (other signals) is one training run of small models on visit 2 only, and only the 5-s gap was tested.
+* **Other signals** (6.3-6.6) use small one-network-per-signal models, three seeds, and only the 5-s gap. Where the
+  EEG and oxygen signal comes from was not tested.
+* **Arousal matching** (6.7) uses the scored arousals; arousals too small to be scored are not controlled.
 
 ## 9. Where everything is
 
@@ -290,12 +382,15 @@ small to be scored as an event.
 | Note and slides for the PI | `pipeline_outputs/pi_feedback_oct2026/NOTE_TO_PI_corrected.md`, `pi_update_corrected.pptx` (slides 4, 6, 9, 11) |
 | Single-signal and drop-one models (E21) | `pipeline_outputs/modality_ablation/signals_metrics.csv`, `signals_paired.csv`, `signals/` |
 | Other signals (E19) re-scored | `pipeline_outputs/modality_ablation/ablation_metrics_e15def.csv`, `_e15def_h5.csv`, `ablation_paired_change_h5.csv`, `reeval/` |
+| Both visits, other signals (E22) and trained 5 s early, small models (E23) | `pipeline_outputs/modality_ablation/cohorts/cohort_metrics.csv`, `cohort_paired.csv`, `early_paired.csv` |
+| EfficientNet re-trained 5 s early and arousal-matched (E23, E24) | `pipeline_outputs/v3_retrain/retrain_metrics.csv`, `retrain_paired.csv`, `ctx_counts.csv`, `predictions/` |
 | Run log | `pipeline_outputs/v3_horizon5.log` |
 
 **Code:** `pipeline/windows_v3.py` (horizon option), `pipeline/representations/scalogram.py` (precision),
 `analysis/v3_scores.py` (person-level bootstrap, strictest fix), `analysis/v3_horizon.py` (this test),
 `analysis/fig_horizon.py` (figure), `scripts/write_horizon5_summary.py`, `scripts/write_horizon_explainer.py`,
-`scripts/build_experiment_log.py`, `scripts/update_pi_deck.py`, `scripts/update_pi_note.py`, `analysis/modality_reeval.py`, `analysis/modality_signals.py`.
+`scripts/build_experiment_log.py`, `scripts/update_pi_deck.py`, `scripts/update_pi_note.py`, `analysis/modality_reeval.py`, `analysis/modality_signals.py`, `analysis/modality_cohort.py` (E22, E23 small models),
+`analysis/retrain_cnn.py` (E23 EfficientNet, E24), `pipeline/train.py` (training from given windows).
 
 ## 10. How to reproduce it
 
@@ -313,6 +408,14 @@ python -m analysis.fig_horizon
 python scripts/write_horizon5_summary.py
 python scripts/write_horizon_explainer.py
 python scripts/build_experiment_log.py
+#   both visits, early training, arousal matching (E22-E24)
+python -m analysis.modality_cohort --phase build --cohort shhs1     # and --cohort shhs2
+python -m analysis.modality_cohort --phase train --cohort shhs1     # and --cohort shhs2
+python -m analysis.modality_cohort --phase eval
+python -m analysis.retrain_cnn --phase build --cohort shhs1         # and shhs2
+python -m analysis.retrain_cnn --phase train --cohort shhs1 --variant h5   # ctx; h0rerun (shhs2)
+python -m analysis.retrain_cnn --phase score --cohort shhs1         # and shhs2
+python -m analysis.retrain_cnn --phase eval
 ```
 
 A 5-s build takes about 10 minutes for all 2187 recordings; scoring takes about 7 minutes per horizon on the GPU (about

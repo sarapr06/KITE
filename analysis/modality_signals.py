@@ -92,17 +92,21 @@ def predict(model, x, mask, device, bs=1024) -> np.ndarray:
     return np.concatenate(out)
 
 
-def train(name: str, seed: int, data: dict, device) -> tuple[dict, list]:
+def take(a: np.ndarray, idx: list[int]) -> np.ndarray:
+    """a[:, idx] as a contiguous array, without a copy when idx is every channel."""
+    return a if idx == list(range(a.shape[1])) else np.ascontiguousarray(a[:, idx])
+
+
+def train(name: str, seed: int, data: dict, device, chans=None) -> tuple[dict, list]:
     """modality_ablation.train_one's recipe on in-memory arrays; returns the best state and the epoch log."""
-    idx = channel_idx(CONFIGS[name])
+    idx = channel_idx(CONFIGS[name] if chans is None else chans)
     torch.manual_seed(seed)
     np.random.seed(seed)
     tr, va = data["train"], data["val"]
-    xtr = np.ascontiguousarray(tr["x"][:, idx])
-    ds = TensorDataset(torch.from_numpy(xtr), torch.from_numpy(np.ascontiguousarray(tr["mask"][:, idx])),
+    ds = TensorDataset(torch.from_numpy(take(tr["x"], idx)), torch.from_numpy(take(tr["mask"], idx)),
                        torch.from_numpy(tr["label"]))
     loader = DataLoader(ds, batch_size=64, shuffle=True, generator=torch.Generator().manual_seed(seed))
-    xva, mva = np.ascontiguousarray(va["x"][:, idx]), np.ascontiguousarray(va["mask"][:, idx])
+    xva, mva = take(va["x"], idx), take(va["mask"], idx)
     model = LateFusion(len(idx)).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
     loss_fn = nn.BCEWithLogitsLoss()

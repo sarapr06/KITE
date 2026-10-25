@@ -118,6 +118,86 @@ def main() -> None:
             rows.append(f"| {l_} | {ci(a.auc, a.lo, a.hi)} | {ci(b.auc, b.lo, b.hi)} | {chg(d_.change, d_.lo, d_.hi)} |")
         return "\n".join(rows)
 
+
+    # E22-E24 -----------------------------------------------------------------
+    co, rt = ma / "cohorts", PROJECT_ROOT / "pipeline_outputs" / "v3_retrain"
+    cm, cp = pd.read_csv(co / "cohort_metrics.csv"), pd.read_csv(co / "cohort_paired.csv")
+    ep, rm, rp = pd.read_csv(co / "early_paired.csv"), pd.read_csv(rt / "retrain_metrics.csv"), pd.read_csv(rt / "retrain_paired.csv")
+    cc = pd.read_csv(rt / "ctx_counts.csv").set_index("cohort")
+    VIS = {"shhs1": "Visit 1", "shhs2": "Visit 2"}
+    AW = "all windows (plain ROC-AUC)"
+    AR = "arousal-preceded positives vs consolidated negatives"
+    AA = "arousal-preceded positives vs arousal-preceded negatives"
+    hp = lambda x: "< 0.001" if x < 0.001 else f"{x:.3f}"
+    cms = cm[(cm.slice == STRICT)].set_index(["cohort", "config", "train_h", "horizon_sec"])
+    e22_span = float((cms.xs(0.0, level="train_h").seed_max - cms.xs(0.0, level="train_h").seed_min).max())
+
+    def e22_table():
+        lab = {"eeg": "EEG", "spo2": "Oxygen (SpO2)", "resp": "Breathing", "emg": "Chin EMG", "ecg": "ECG", "all": "Full set"}
+        rows = ["| Signal | Visit 1, at the start | Visit 1, 5 s before | Visit 2, at the start | Visit 2, 5 s before |",
+                "|---|---|---|---|---|"]
+        for c_, l_ in lab.items():
+            cells = [ci(*cms.loc[(v, c_, 0.0, h), ["auc", "lo", "hi"]]) for v in VIS for h in (0.0, 5.0)]
+            rows.append(f"| {l_} | " + " | ".join(cells) + " |")
+        return "\n".join(rows)
+
+    def e22_drop():
+        rows = ["| Signal removed | Visit 1, 5 s before | Holm p | Visit 2, 5 s before | Holm p |", "|---|---|---|---|---|"]
+        for x, l_ in (("eeg", "EEG"), ("spo2", "Oxygen"), ("ecg", "ECG")):
+            cells = []
+            for v in VIS:
+                r = cp[(cp.cohort == v) & (cp.config == f"all vs all_no_{x}") & (cp.slice == STRICT) & (cp.horizon_sec == 5)].iloc[0]
+                cells += [chg(r.change, r.lo, r.hi), hp(r.p_holm)]
+            rows.append(f"| {l_} | " + " | ".join(cells) + " |")
+        return "\n".join(rows)
+
+    def e23_table():
+        rows = ["| Model | Visit | Trained at the start | Trained 5 s before | Difference [95% CI] | Holm p |",
+                "|---|---|---|---|---|---|"]
+        lab = {"emg": "Chin EMG (small)", "resp": "Breathing", "spo2": "Oxygen", "eeg": "EEG", "all": "Full set"}
+        for c_, l_ in lab.items():
+            for v in VIS:
+                r = ep[(ep.cohort == v) & (ep.config == c_) & (ep.slice == STRICT) & (ep.test_horizon_sec == 5)].iloc[0]
+                rows.append(f"| {l_} | {VIS[v]} | {r.auc_trained_onset:.3f} | {r.auc_trained_early:.3f} | "
+                            f"{chg(r.change, r.lo, r.hi)} | {hp(r.p_holm)} |")
+        for m_, l_ in (("h5", "Chin EMG EfficientNet"), ("h0rerun", "EfficientNet, plain re-run (yardstick)")):
+            for v in VIS:
+                r = rp[(rp.cohort == v) & (rp.model == m_) & (rp.test_set == "v3h5") & (rp.comparison == STRICT)]
+                if len(r):
+                    r = r.iloc[0]
+                    rows.append(f"| {l_} | {VIS[v]} | {r.auc_original:.3f} | {r.auc_retrained:.3f} | "
+                                f"{chg(r.change, r.lo, r.hi)} | {hp(r.p_holm)} |")
+        return "\n".join(rows)
+
+    def e24_counts():
+        rows = ["| Visit | Positives, v3 | Positives, arousal-matched | After an arousal, v3 | After an arousal, matched |",
+                "|---|---|---|---|---|"]
+        for v in VIS:
+            k = cc.loc[v]
+            rows.append(f"| {VIS[v]} | {k.v3_positives} | {k.ctx_positives} | {k.v3_pos_arousal} | {k.ctx_pos_arousal} |")
+        return "\n".join(rows)
+
+    def e24_table():
+        def a(v, m, t, comp):
+            r = rm[(rm.cohort == v) & (rm.model == m) & (rm.test_set == t) & (rm.comparison == comp)]
+            return ci(*r.iloc[0][["auc", "lo", "hi"]]) if len(r) else "not run"
+        rows = ["| Test | Model | Visit 1 | Visit 2 |", "|---|---|---|---|"]
+        for t, comp, tl in (("v3", AW, "v3 test, all windows"), ("ctx", AW, "Arousal-matched test, all windows"),
+                            ("ctx", STRICT, "Arousal-matched test, strictest"),
+                            ("ctx", AA, "Arousal-matched test, after an arousal vs after an arousal"),
+                            ("v3", AR, "v3 test, after an arousal vs quiet sleep")):
+            for m, ml in (("orig", "original"), ("ctx", "re-trained on matched windows")):
+                rows.append(f"| {tl} | {ml} | " + " | ".join(a(v, m, t, comp) for v in VIS) + " |")
+        return "\n".join(rows)
+
+    def ctx_change(v, comp):
+        r = rp[(rp.cohort == v) & (rp.model == "ctx") & (rp.test_set == "ctx") & (rp.comparison == comp)]
+        return chg(*r.iloc[0][["change", "lo", "hi"]]) if len(r) else "not run"
+
+    def orig_drop(v):
+        r = rm[(rm.cohort == v) & (rm.model == "orig") & (rm.comparison == AW)].set_index("test_set").auc
+        return f"{r['v3']:.3f} to {r['ctx']:.3f}" if "ctx" in r else "not run"
+
     # tables -----------------------------------------------------------------
     def headline():
         rows = ["| Dataset | Model | Strictest, at onset | Strictest, 5 s before | Change [95% CI] | All windows, at onset | All windows, 5 s before |",
@@ -339,6 +419,54 @@ seed-to-seed range {sig_span:.3f}). Where it comes from was not tested: EEG may 
 (lighter sleep, events too small to be scored as arousals), and oxygen may fall slightly with breathing changes too
 small to be scored as an event.
 
+### 6.5 Both visits (E22)
+
+E19 and E21 used visit 2 only. The same small models (three seeds each) were trained and tested separately on visit 1
+and on visit 2, from one program; the visit-2 windows were rebuilt and are identical, bit for bit, to the ones used
+before. Strictest test, within-stage AUC [95% CI]:
+
+{e22_table()}
+
+Contribution of each signal to the full set, 5 s before the start (paired bootstrap, Holm-corrected):
+
+{e22_drop()}
+
+The visit-2 pattern holds on visit 1: EEG and oxygen keep their quiet-sleep signal when the window ends 5 s early,
+breathing loses most of its advantage, the chin stays near 0.54 and ECG adds nothing. Training runs agree to within
+{e22_span:.3f} AUC.
+
+### 6.6 Training on windows that end before the start (E23)
+
+The models above were trained on windows that end at the start and only *tested* 5 s earlier. Here the training and
+validation positives were also moved 5 s earlier (negatives unchanged) and the models re-trained, to see whether a
+model built for an early warning does better. Both models are scored on the same 5-s test windows; strictest test:
+
+{e23_table()}
+
+The last rows are the yardstick: re-training the chin EfficientNet with nothing changed moves the score by about this
+much on its own. The chin EMG learns the same thing whichever end point it is trained on; oxygen and EEG barely
+change, because their signal does not depend on the event start. Breathing (and so the full set) gains at 5 s on
+visit 1 (on visit 2 the gain is smaller and does not survive the Holm correction), so some of breathing's early
+signal is only found when the model is trained for it.
+
+### 6.7 Arousal matched in the sampler (E24)
+
+About a fifth of v3 positive windows follow a brief awakening (arousal), and those are the easy ones (E15). The window
+code gained an option to pair each positive with a negative of the same sleep stage **and** the same "what came just
+before" label (arousal in the previous 20 s, wake in the previous 30 s, quiet for 90 s, or other). All windows were
+rebuilt on both visits and the chin EfficientNet re-trained.
+
+{e24_counts()}
+
+Within-stage AUC [95% CI] except the all-windows rows (plain AUC):
+
+{e24_table()}
+
+Matching the test set alone lowers the original model's all-window score ({orig_drop('shhs1')} on visit 1,
+{orig_drop('shhs2')} on visit 2): that part of the v3 score was the arousal burst. The re-trained model leans less on
+arousals but does not find a better quiet-sleep signal (strictest change {ctx_change('shhs1', STRICT)} on visit 1,
+{ctx_change('shhs2', STRICT)} on visit 2).
+
 ## 7. What it means
 
 1. **The original numbers were a little too high.** Part of the at-onset score comes from the last second or so before
@@ -349,18 +477,23 @@ small to be scored as an event.
    {rng(s10.auc, signed=False)} at 10 s).
 3. **What this test cannot tell apart.** A drop in the first second fits "the event start was in the window", but it
    also fits a real warning sign that only appears in the final second. The data cannot separate those two.
+4. **It holds up under the follow-up checks.** Training the models for an early warning (6.6) or removing the arousal
+   shortcut from the sampler (6.7) does not make the chin EMG better in quiet sleep, and the other-signal result
+   (EEG and oxygen carry a signal 5 s ahead, ECG does not) is the same on both visits (6.5).
 
 ## 8. Limitations
 
-* **No retraining.** The models were trained on windows ending at the start and only tested on earlier windows. A
-  model trained on earlier windows might do a little better at those gaps. This test answers "were the reported
-  numbers inflated by the event start?", not "what is the best possible early warning?".
+* **Re-training was done for one gap (5 s) and one image network (EfficientNet).** The other networks and gaps were
+  only tested, not re-trained, and each re-trained network is one training run (the plain re-run in 6.6 shows the
+  size of run-to-run changes).
 * **One way of scoring events.** SHHS hypopnea scoring rules and technicians' timing set where "the start" is; other
   datasets may differ.
 * **Hypopneas dominate** ({100 * hyp_share:.1f}% of the combined test positives), so apnea-specific statements are weak.
 * **Window context** (arousal, wake, quiet) is judged at the end of the window, so at larger gaps an arousal in the gap
   between window and event is not counted.
-* **E19** (other signals) is one training run of small models on visit 2 only, and only the 5-s gap was tested.
+* **Other signals** (6.3-6.6) use small one-network-per-signal models, three seeds, and only the 5-s gap. Where the
+  EEG and oxygen signal comes from was not tested.
+* **Arousal matching** (6.7) uses the scored arousals; arousals too small to be scored are not controlled.
 
 ## 9. Where everything is
 
@@ -378,12 +511,15 @@ small to be scored as an event.
 | Note and slides for the PI | `pipeline_outputs/pi_feedback_oct2026/NOTE_TO_PI_corrected.md`, `pi_update_corrected.pptx` (slides 4, 6, 9, 11) |
 | Single-signal and drop-one models (E21) | `pipeline_outputs/modality_ablation/signals_metrics.csv`, `signals_paired.csv`, `signals/` |
 | Other signals (E19) re-scored | `pipeline_outputs/modality_ablation/ablation_metrics_e15def.csv`, `_e15def_h5.csv`, `ablation_paired_change_h5.csv`, `reeval/` |
+| Both visits, other signals (E22) and trained 5 s early, small models (E23) | `pipeline_outputs/modality_ablation/cohorts/cohort_metrics.csv`, `cohort_paired.csv`, `early_paired.csv` |
+| EfficientNet re-trained 5 s early and arousal-matched (E23, E24) | `pipeline_outputs/v3_retrain/retrain_metrics.csv`, `retrain_paired.csv`, `ctx_counts.csv`, `predictions/` |
 | Run log | `pipeline_outputs/v3_horizon5.log` |
 
 **Code:** `pipeline/windows_v3.py` (horizon option), `pipeline/representations/scalogram.py` (precision),
 `analysis/v3_scores.py` (person-level bootstrap, strictest fix), `analysis/v3_horizon.py` (this test),
 `analysis/fig_horizon.py` (figure), `scripts/write_horizon5_summary.py`, `scripts/write_horizon_explainer.py`,
-`scripts/build_experiment_log.py`, `scripts/update_pi_deck.py`, `scripts/update_pi_note.py`, `analysis/modality_reeval.py`, `analysis/modality_signals.py`.
+`scripts/build_experiment_log.py`, `scripts/update_pi_deck.py`, `scripts/update_pi_note.py`, `analysis/modality_reeval.py`, `analysis/modality_signals.py`, `analysis/modality_cohort.py` (E22, E23 small models),
+`analysis/retrain_cnn.py` (E23 EfficientNet, E24), `pipeline/train.py` (training from given windows).
 
 ## 10. How to reproduce it
 
@@ -401,6 +537,14 @@ python -m analysis.fig_horizon
 python scripts/write_horizon5_summary.py
 python scripts/write_horizon_explainer.py
 python scripts/build_experiment_log.py
+#   both visits, early training, arousal matching (E22-E24)
+python -m analysis.modality_cohort --phase build --cohort shhs1     # and --cohort shhs2
+python -m analysis.modality_cohort --phase train --cohort shhs1     # and --cohort shhs2
+python -m analysis.modality_cohort --phase eval
+python -m analysis.retrain_cnn --phase build --cohort shhs1         # and shhs2
+python -m analysis.retrain_cnn --phase train --cohort shhs1 --variant h5   # ctx; h0rerun (shhs2)
+python -m analysis.retrain_cnn --phase score --cohort shhs1         # and shhs2
+python -m analysis.retrain_cnn --phase eval
 ```
 
 A 5-s build takes about 10 minutes for all {n_rec} recordings; scoring takes about 7 minutes per horizon on the GPU (about

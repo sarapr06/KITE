@@ -2,7 +2,8 @@
 
 Copies slide 5's title and body text boxes (so fonts and spacing match the deck), fills them
 with numbers read from the result CSVs, adds the horizon-sweep figure, and inserts the slide
-after slide 5. Running it twice does nothing the second time.
+after slide 5. Also rewrites "Adding other signals" with both visits (E22) and adds or refreshes
+"Two more checks on the chin result" (E23, E24) after the onset slide. Running it again only refreshes text.
 
     python scripts/update_pi_deck.py
 """
@@ -57,6 +58,7 @@ def main() -> None:
     if not any(s.shapes[0].has_text_frame and s.shapes[0].text_frame.text == TITLE for s in prs.slides):
         add_onset_slide(prs, cnn, share, s10, strict0)
     refresh_other_signals(prs)
+    checks_slide(prs)
     prs.save(DECK)
     print(DECK)
 
@@ -97,30 +99,24 @@ def add_onset_slide(prs, cnn, share, s10, strict0) -> None:
 
 
 def refresh_other_signals(prs) -> None:
-    """Slides 'Adding other signals' and 'Recommendation': E19 with the E15 definitions, at onset and 5 s before."""
-    ma = PROJECT_ROOT / "pipeline_outputs" / "modality_ablation"
-    old = pd.read_csv(ma / "ablation_metrics.csv")
-    avg = old[old.slice == "all test windows"].set_index("config").roc_auc
-    e0 = pd.read_csv(ma / "ablation_metrics_e15def.csv").set_index(["config", "slice"]).auc
-    e5 = pd.read_csv(ma / "ablation_metrics_e15def_h5.csv").set_index(["config", "slice"]).auc
-    q0 = lambda c: e0[(c, STRICT)]
-    q5 = lambda c: e5[(c, STRICT)]
-    sig = pd.read_csv(ma / "signals_metrics.csv")
-    sig = sig[sig.slice == STRICT].set_index(["config", "horizon_sec"]).auc
+    """Slides 'Adding other signals' and 'Recommendation': both visits (E22), quiet sleep at onset and 5 s before."""
+    cm = pd.read_csv(PROJECT_ROOT / "pipeline_outputs" / "modality_ablation" / "cohorts" / "cohort_metrics.csv")
+    q = cm[(cm.slice == STRICT) & (cm.train_h == 0)].set_index(["config", "cohort", "horizon_sec"]).auc
+    both = lambda c, h: f"{q[(c, 'shhs1', h)]:.2f} and {q[(c, 'shhs2', h)]:.2f}"
     for s in prs.slides:
         title = s.shapes[0].text_frame.text if s.shapes[0].has_text_frame else ""
         if title.startswith("Adding other signals"):
+            s.shapes[0].text_frame.paragraphs[0].runs[0].text = "Adding other signals (visits 1 and 2, quiet sleep)"
             set_paragraphs(s.shapes[1], [
-                f"Chin only: {avg['emg']:.2f} average; quiet sleep {q0('emg'):.2f}, or {q5('emg'):.2f} if the window "
-                "ends 5 seconds before the event.",
-                f"Breathing (airflow, chest, abdomen): {avg['resp']:.2f}; quiet sleep {q0('resp'):.2f}, but "
-                f"{q5('resp'):.2f} at 5 seconds before. Most of it was the start of the event.",
-                f"Chin plus breathing: {avg['emg_resp']:.2f}; quiet sleep {q0('emg_resp'):.2f}, {q5('emg_resp'):.2f} at "
-                "5 seconds before.",
-                f"All of those plus oxygen, ECG, and EEG: {avg['all']:.2f}; quiet sleep {q0('all'):.2f}, still "
-                f"{q5('all'):.2f} at 5 seconds before.",
-                f"In quiet sleep, the signal comes from EEG ({sig[('eeg', 5.0)]:.2f} alone) and oxygen "
-                f"({sig[('spo2', 5.0)]:.2f}), 5 seconds before the event. ECG adds nothing.",
+                "Small models, one per signal, trained and tested on each visit. Scores are visit 1 and visit 2, quiet "
+                "sleep with no recent event.",
+                f"Chin only: {both('emg', 0.0)}; {both('emg', 5.0)} if the window ends 5 seconds before the event.",
+                f"Breathing: {both('resp', 0.0)}, but {both('resp', 5.0)} at 5 seconds before. Most of it was the "
+                "start of the event.",
+                f"5 seconds before: EEG {both('eeg', 5.0)}, oxygen {both('spo2', 5.0)}, ECG {both('ecg', 5.0)} "
+                "(nothing).",
+                f"All signals together: {both('all', 5.0)} at 5 seconds before. Taking out EEG or oxygen lowers it "
+                "on both visits.",
             ])
         if title.startswith("Recommendation"):
             for par in s.shapes[1].text_frame.paragraphs:
@@ -128,6 +124,53 @@ def refresh_other_signals(prs) -> None:
                     if r.text.startswith("If the goal is a real warning"):  # idempotent: matches old and new text
                         r.text = ("If the goal is a real warning, test EEG and oxygen next, with windows that end "
                                   "before the event, and keep the quiet-sleep result in the same table.")
+
+
+CHECKS = "Two more checks on the chin result"
+
+
+def move(r) -> str:
+    a, b = f"{r.auc_original:.2f}", f"{r.auc_retrained:.2f}"
+    return f"stayed at {a}" if a == b else f"{a} to {b}"
+
+
+def checks_slide(prs) -> None:
+    """Text slide after 'Checking the onset timing': training 5 s early (E23) and arousal matching (E24)."""
+    rt = PROJECT_ROOT / "pipeline_outputs" / "v3_retrain"
+    rm, rp = pd.read_csv(rt / "retrain_metrics.csv"), pd.read_csv(rt / "retrain_paired.csv")
+    pr = lambda v, m, t: rp[(rp.cohort == v) & (rp.model == m) & (rp.test_set == t) & (rp.comparison == STRICT)].iloc[0]
+    aw = lambda v, m, t: rm[(rm.cohort == v) & (rm.model == m) & (rm.test_set == t)
+                            & (rm.comparison == "all windows (plain ROC-AUC)")].auc.iloc[0]
+    h1, h2, re2 = pr("shhs1", "h5", "v3h5"), pr("shhs2", "h5", "v3h5"), pr("shhs2", "h0rerun", "v3h5")
+    c1, c2 = pr("shhs1", "ctx", "ctx"), pr("shhs2", "ctx", "ctx")
+    texts = [
+        "Trained for the warning: we re-trained the chin network on windows that end 5 seconds before the event. "
+        f"Quiet sleep, 5 seconds before: {move(h1)} (visit 1), {move(h2)} (visit 2). A plain re-run moves it by about "
+        f"{abs(re2.change):.2f}.",
+        "Matched for awakenings: each event window is paired with a normal window from the same sleep stage and the "
+        "same recent history (for example, both just after a brief awakening).",
+        f"On those matched windows the original chin network falls from {aw('shhs1', 'orig', 'v3'):.2f} to "
+        f"{aw('shhs1', 'orig', 'ctx'):.2f} (visit 1) and {aw('shhs2', 'orig', 'v3'):.2f} to "
+        f"{aw('shhs2', 'orig', 'ctx'):.2f} (visit 2). Re-trained on them, it does not do better in quiet sleep "
+        f"({c1.auc_retrained:.2f} and {c2.auc_retrained:.2f}).",
+        "Neither change finds a warning in the chin muscle.",
+    ]
+    existing = [sl for sl in prs.slides if sl.shapes[0].has_text_frame and sl.shapes[0].text_frame.text == CHECKS]
+    if existing:
+        set_paragraphs(existing[0].shapes[1], texts)
+        return
+    src = prs.slides[4]
+    new = prs.slides.add_slide(src.slide_layout)
+    for sh in list(new.shapes):
+        sh._element.getparent().remove(sh._element)
+    for sh in src.shapes:
+        new.shapes._spTree.append(copy.deepcopy(sh._element))
+    new.shapes[0].text_frame.paragraphs[0].runs[0].text = CHECKS
+    set_paragraphs(new.shapes[1], texts)
+    ids = prs.slides._sldIdLst
+    el = ids[-1]
+    ids.remove(el)
+    ids.insert(6, el)  # after "Checking the onset timing" (slide 6)
 
 
 if __name__ == "__main__":

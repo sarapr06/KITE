@@ -2,7 +2,7 @@
 
 Subject: Chin EMG before apnea — what we found, and what is not worth pursuing
 
-We asked whether the chin muscle signal in the Sleep Heart Health Study can warn that an apnea or hypopnea is about to start. The short answer is no, not in quiet sleep. The signal mostly tells us whether the person is awake and whether they just had a brief awakening. Adding breathing, oxygen, heart, and brain signals improves the average score. In the hard case, breathing adds little once the window ends before the event, and the full set reaches about 0.62.
+We asked whether the chin muscle signal in the Sleep Heart Health Study can warn that an apnea or hypopnea is about to start. The short answer is no, not in quiet sleep. The signal mostly tells us whether the person is awake and whether they just had a brief awakening. Adding breathing, oxygen, heart, and brain signals improves the average score. In the hard case, breathing adds little once the window ends before the event, and the full set reaches about 0.68 and 0.62 on visits 1 and 2, mostly from the brain signal and oxygen.
 
 How to read the scores below: 0.50 is chance and 1.00 would be perfect. The range in brackets is a 95% confidence interval, calculated by resampling people rather than single windows.
 
@@ -45,26 +45,43 @@ Other uses of the chin channel. REM atonia and large bursts are measurable. Hear
 
 ## Adding other signals
 
-On visit 2, same fair 10-second windows, a small model per signal (scored the same way as the networks above):
+Small models, one per signal, on the same fair 10-second windows, trained and tested separately on each visit (three
+training runs each). Quiet sleep with no recent event, scored the same way as the networks above:
 
-| Signals | Average test | Quiet sleep, no recent event | Same, window ending 5 s before the event | Just after a brief awakening |
+| Signals | Visit 1, window ends at the event | Visit 1, 5 s before | Visit 2, at the event | Visit 2, 5 s before |
 |---|---|---|---|---|
-| Chin muscle only | 0.57 | 0.54 | 0.53 | 0.72 |
-| Breathing (airflow, chest, abdomen) | 0.64 | 0.59 | 0.55 | 0.78 |
-| Chin + breathing | 0.64 | 0.60 | 0.55 | 0.80 |
-| Those, plus oxygen, ECG, and EEG | 0.71 | 0.65 | 0.62 | 0.88 |
+| Chin muscle only | 0.54 | 0.54 | 0.54 | 0.54 |
+| Breathing (airflow, chest, abdomen) | 0.68 | 0.59 | 0.59 | 0.55 |
+| Chin + breathing | 0.68 | 0.60 | 0.60 | 0.56 |
+| Oxygen | 0.63 | 0.63 | 0.59 | 0.58 |
+| Brain (EEG) | 0.64 | 0.63 | 0.60 | 0.61 |
+| Heart (ECG) | 0.52 | 0.52 | 0.49 | 0.49 |
+| All of these | 0.74 | 0.68 | 0.66 | 0.62 |
 
-Breathing looks helpful in quiet sleep when the window ends at the event (0.59), but most of that is
+Breathing looks helpful when the window ends at the event (0.68 and 0.59 on visits 1 and 2), but most of that is
 the start of the event itself: a hypopnea is defined by the drop in airflow. Ending the window 5 seconds earlier brings
-breathing down to 0.55, close to the chin's 0.53. The full set, with oxygen,
-ECG and EEG, keeps 0.62 even 5 seconds early. Training each signal on its own (three runs each) shows
-where that comes from: the brain signal (EEG) scores 0.61 and oxygen 0.58 in quiet
-sleep 5 seconds before the event, while the heart signal (ECG) is at chance (0.49); taking EEG or oxygen
-out of the full set lowers it, taking ECG out does not. A published setup that uses 90 seconds of breathing to predict the next 30 seconds scored 0.72 here. That
-paper's "above 81% accuracy" was a different dataset and a different statistic.
+breathing down to 0.59 and 0.55. The brain signal (EEG, 0.63 and 0.61) and oxygen (0.63 and 0.58) keep their
+score 5 seconds before the event, and taking either out of the full set lowers it on both visits; the heart signal (ECG)
+is at chance. A published setup that uses 90 seconds of breathing to predict the next 30 seconds scored
+0.72 here (visit 2). That paper's "above 81% accuracy" was a different dataset and a different statistic.
+
+## Two more checks
+
+Training for the warning. The networks above were trained on windows that end at the event and only tested on
+earlier ones. We re-trained the chin network (EfficientNet) on windows that end 5 seconds before the event. In quiet
+sleep, 5 seconds before, it stayed at 0.55 on visit 1 and went from 0.53 to 0.55 on visit 2; simply re-training the original network
+moves it by about
+0.01. The chin result does not depend on how the network was trained.
+
+Controlling for brief awakenings. We changed how normal windows are picked: each event window is now paired with a
+normal window from the same sleep stage and the same recent history (for example, both just after a brief awakening).
+On these matched windows the original chin network falls from 0.61 to
+0.57 on visit 1 and from 0.60 to 0.58
+on visit 2, and a network re-trained on them does no better in quiet sleep (0.54 and
+0.54, against 0.56 and 0.56).
 
 ## Recommendation
 
-Keep chin muscle as the main model, and always show it next to the stage-matched result. Do not describe it as a pre-apnea detector. The honest statement is that chin muscle carries sleep stage and awakening, and almost no additional warning before an isolated event. If the goal is a real warning, the next experiment is EEG and oxygen (with breathing), tested with windows that end before the event and reported beside this hard test, not instead of it. ECG can be left out.
+Keep chin muscle as the main model, and always show it next to the stage-matched result. Do not describe it as a pre-apnea detector. The honest statement is that chin muscle carries sleep stage and awakening, and almost no additional warning before an isolated event. If the goal is a real warning, the next experiment is EEG and oxygen (with breathing), tested with windows that end before the event and reported beside this hard test, not instead of it. This holds on both visits. ECG can be left out.
 
 The slides are in `pipeline_outputs/pi_feedback_oct2026/pi_update_corrected.pptx`. The detailed tables are in `pipeline_outputs/experiment_log/` and `pipeline_outputs/pi_feedback_oct2026/`.

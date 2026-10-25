@@ -1,8 +1,8 @@
 """Refresh the E19-based parts of pipeline_outputs/pi_feedback_oct2026/NOTE_TO_PI_corrected.md.
 
-Rewrites the opening summary sentence on other signals, the "Adding other signals" section (E15
-slice definitions, at onset and 5 s before) and the recommendation, with every number read from
-pipeline_outputs/modality_ablation/ablation_metrics*.csv.
+Rewrites the opening summary sentence on other signals, the "Adding other signals" section (both visits,
+E22: E15 slice definitions, at onset and 5 s before), the "Two more checks" section (E23, E24) and the
+recommendation, with every number read from pipeline_outputs/modality_ablation/ and pipeline_outputs/v3_retrain/.
 
     python scripts/update_pi_note.py
 """
@@ -29,45 +29,74 @@ def main() -> None:
     e0 = pd.read_csv(MA / "ablation_metrics_e15def.csv").set_index(["config", "slice"]).auc
     e5 = pd.read_csv(MA / "ablation_metrics_e15def_h5.csv").set_index(["config", "slice"]).auc
     avg = old[old.slice == "all test windows"].set_index("config").roc_auc
-    sig = pd.read_csv(MA / "signals_metrics.csv")
-    sig = sig[sig.slice == STRICT].set_index(["config", "horizon_sec"]).auc
-    rows = [("emg", "Chin muscle only"), ("resp", "Breathing (airflow, chest, abdomen)"),
-            ("emg_resp", "Chin + breathing"), ("all", "Those, plus oxygen, ECG, and EEG")]
-    table = "\n".join(f"| {label} | {avg[c]:.2f} | {e0[(c, STRICT)]:.2f} | {e5[(c, STRICT)]:.2f} | {e0[(c, AROUSAL)]:.2f} |"
-                      for c, label in rows)
+    cm = pd.read_csv(MA / "cohorts" / "cohort_metrics.csv")
+    q = cm[(cm.slice == STRICT) & (cm.train_h == 0)].set_index(["config", "cohort", "horizon_sec"]).auc
+    rows = [("emg", "Chin muscle only"), ("resp", "Breathing (airflow, chest, abdomen)"), ("emg_resp", "Chin + breathing"),
+            ("spo2", "Oxygen"), ("eeg", "Brain (EEG)"), ("ecg", "Heart (ECG)"), ("all", "All of these")]
+    table = "\n".join(f"| {label} | " + " | ".join(f"{q[(c, v, h)]:.2f}" for v in ("shhs1", "shhs2") for h in (0.0, 5.0))
+                      + " |" for c, label in rows)
+    b2 = lambda c, h: f"{q[(c, 'shhs1', h)]:.2f} and {q[(c, 'shhs2', h)]:.2f}"
     section = f"""## Adding other signals
 
-On visit 2, same fair 10-second windows, a small model per signal (scored the same way as the networks above):
+Small models, one per signal, on the same fair 10-second windows, trained and tested separately on each visit (three
+training runs each). Quiet sleep with no recent event, scored the same way as the networks above:
 
-| Signals | Average test | Quiet sleep, no recent event | Same, window ending 5 s before the event | Just after a brief awakening |
+| Signals | Visit 1, window ends at the event | Visit 1, 5 s before | Visit 2, at the event | Visit 2, 5 s before |
 |---|---|---|---|---|
 {table}
 
-Breathing looks helpful in quiet sleep when the window ends at the event ({e0[('resp', STRICT)]:.2f}), but most of that is
+Breathing looks helpful when the window ends at the event ({b2('resp', 0.0)} on visits 1 and 2), but most of that is
 the start of the event itself: a hypopnea is defined by the drop in airflow. Ending the window 5 seconds earlier brings
-breathing down to {e5[('resp', STRICT)]:.2f}, close to the chin's {e5[('emg', STRICT)]:.2f}. The full set, with oxygen,
-ECG and EEG, keeps {e5[('all', STRICT)]:.2f} even 5 seconds early. Training each signal on its own (three runs each) shows
-where that comes from: the brain signal (EEG) scores {sig[('eeg', 5.0)]:.2f} and oxygen {sig[('spo2', 5.0)]:.2f} in quiet
-sleep 5 seconds before the event, while the heart signal (ECG) is at chance ({sig[('ecg', 5.0)]:.2f}); taking EEG or oxygen
-out of the full set lowers it, taking ECG out does not. A published setup that uses 90 seconds of breathing to predict the next 30 seconds scored {avg['wang90']:.2f} here. That
-paper's "above 81% accuracy" was a different dataset and a different statistic.
+breathing down to {b2('resp', 5.0)}. The brain signal (EEG, {b2('eeg', 5.0)}) and oxygen ({b2('spo2', 5.0)}) keep their
+score 5 seconds before the event, and taking either out of the full set lowers it on both visits; the heart signal (ECG)
+is at chance. A published setup that uses 90 seconds of breathing to predict the next 30 seconds scored
+{avg['wang90']:.2f} here (visit 2). That paper's "above 81% accuracy" was a different dataset and a different statistic.
+
+"""
+    rt = PROJECT_ROOT / "pipeline_outputs" / "v3_retrain"
+    rm, rp = pd.read_csv(rt / "retrain_metrics.csv"), pd.read_csv(rt / "retrain_paired.csv")
+    pr = lambda v, m, t: rp[(rp.cohort == v) & (rp.model == m) & (rp.test_set == t) & (rp.comparison == STRICT)].iloc[0]
+    aw = lambda v, m, t: rm[(rm.cohort == v) & (rm.model == m) & (rm.test_set == t)
+                            & (rm.comparison == "all windows (plain ROC-AUC)")].auc.iloc[0]
+    h1, h2, re2 = pr("shhs1", "h5", "v3h5"), pr("shhs2", "h5", "v3h5"), pr("shhs2", "h0rerun", "v3h5")
+    c1, c2 = pr("shhs1", "ctx", "ctx"), pr("shhs2", "ctx", "ctx")
+
+    def went(r):
+        a, b = f"{r.auc_original:.2f}", f"{r.auc_retrained:.2f}"
+        return f"stayed at {a}" if a == b else f"went from {a} to {b}"
+
+    checks = f"""## Two more checks
+
+Training for the warning. The networks above were trained on windows that end at the event and only tested on
+earlier ones. We re-trained the chin network (EfficientNet) on windows that end 5 seconds before the event. In quiet
+sleep, 5 seconds before, it {went(h1)} on visit 1 and {went(h2)} on visit 2; simply re-training the original network
+moves it by about
+{abs(re2.change):.2f}. The chin result does not depend on how the network was trained.
+
+Controlling for brief awakenings. We changed how normal windows are picked: each event window is now paired with a
+normal window from the same sleep stage and the same recent history (for example, both just after a brief awakening).
+On these matched windows the original chin network falls from {aw('shhs1', 'orig', 'v3'):.2f} to
+{aw('shhs1', 'orig', 'ctx'):.2f} on visit 1 and from {aw('shhs2', 'orig', 'v3'):.2f} to {aw('shhs2', 'orig', 'ctx'):.2f}
+on visit 2, and a network re-trained on them does no better in quiet sleep ({c1.auc_retrained:.2f} and
+{c2.auc_retrained:.2f}, against {c1.auc_original:.2f} and {c2.auc_original:.2f}).
 
 """
     rec = ("If the goal is a real warning, the next experiment is EEG and oxygen (with breathing), tested with windows that "
-           "end before the event and reported beside this hard test, not instead of it. ECG can be left out.")
+           "end before the event and reported beside this hard test, not instead of it. This holds on both visits. ECG "
+           "can be left out.")
     t = NOTE.read_text()
-    t, n1 = re.subn(r"## Adding other signals\n\n.*?(?=## Recommendation)", section, t, flags=re.S)
+    t, n1 = re.subn(r"## Adding other signals\n\n.*?(?=## Recommendation)", section + checks, t, flags=re.S)
     t, n2 = re.subn(r"If the goal is a real warning, the next experiment is [^\n]*", rec, t)
-    t, n3 = re.subn(r"Adding breathing, oxygen, heart, and brain signals improves the average score, but the hard case "
-                    r"stays close to chance\.",
-                    f"Adding breathing, oxygen, heart, and brain signals improves the average score. In the hard case, "
-                    f"breathing adds little once the window ends before the event, and the full set reaches about "
-                    f"{e5[('all', STRICT)]:.2f}.", t)
+    t, n3 = re.subn(r"In the hard case, breathing adds little[^\n]*",
+                    f"In the hard case, breathing adds little once the window ends before the event, and the full set "
+                    f"reaches about {b2('all', 5.0)} on visits 1 and 2, mostly from the brain signal and oxygen.", t)
     t, n4 = re.subn(r"The slides are in `pipeline_outputs/pi_feedback_oct2026/pi_update\.pptx`",
                     "The slides are in `pipeline_outputs/pi_feedback_oct2026/pi_update_corrected.pptx`", t)
     assert n1 == 1 and n2 == 1, (n1, n2, n3, n4)
     NOTE.write_text(t)
     print(f"updated {NOTE} (section {n1}, recommendation {n2}, intro {n3}, slides path {n4})")
+    rows = [("emg", "Chin muscle only"), ("resp", "Breathing (airflow, chest, abdomen)"),
+            ("emg_resp", "Chin + breathing"), ("all", "Those, plus oxygen, ECG, and EEG")]
 
     # task5_summary.md keeps its original text below a dated correction
     t5 = NOTE.parent / "task5_summary.md"

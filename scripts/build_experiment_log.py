@@ -121,6 +121,166 @@ def horizon_learned() -> str:
     )
 
 
+def gap_entries() -> list[dict]:
+    """E22-E24: both visits, training on earlier windows, arousal-matched sampling (read from the result CSVs)."""
+    co = OUT / "modality_ablation" / "cohorts"
+    rt = OUT / "v3_retrain"
+    S = "strictest: consolidated, no event in previous 120 s"
+    A = "all windows (plain ROC-AUC)"
+    cm, cp, ep = load(co / "cohort_metrics.csv"), load(co / "cohort_paired.csv"), load(co / "early_paired.csv")
+    rm, rp, cc = load(rt / "retrain_metrics.csv"), load(rt / "retrain_paired.csv"), load(rt / "ctx_counts.csv")
+    V = {"shhs1": "SHHS1", "shhs2": "SHHS2"}
+    dci = lambda r: f"{float(r['change']):+.3f} [{float(r['lo']):+.3f} to {float(r['hi']):+.3f}]"
+    sv = lambda c, cfg, h, th="0.0": ci(pick(cm, cohort=c, config=cfg, slice=S, horizon_sec=h, train_h=th), auc="auc")
+    sig = lambda c: "; ".join(f"{lab} {sv(c, k, '0.0')} / {sv(c, k, '5.0')}" for k, lab in
+                              (("eeg", "EEG"), ("spo2", "SpO2"), ("resp", "breathing"), ("emg", "chin"), ("ecg", "ECG"),
+                               ("all", "full set")))
+    contrib = lambda c: ", ".join(
+        f"{lab} {dci(pick(cp, cohort=c, config=f'all vs all_no_{k}', slice=S, horizon_sec='5.0'))}"
+        for k, lab in (("eeg", "EEG"), ("spo2", "SpO2"), ("ecg", "ECG")))
+    span = max(float(r["seed_max"]) - float(r["seed_min"]) for r in cm if r.get("seed_max") and r["train_h"] == "0.0")
+    nrec = {c: pick(cm, cohort=c, config="all", slice=A, horizon_sec="0.0", train_h="0.0") for c in V}
+    e22 = dict(
+        id="E22",
+        date=mdate(co / "cohort_metrics.csv"),
+        question="Do the other-signal results (E19, E21) replicate on SHHS1?",
+        what=(
+            "E19 and E21 configs (chin, breathing, chin+breathing, SpO2, ECG, EEG, full set, full set minus SpO2/ECG/EEG), "
+            "same recipe and 3 seeds, trained and tested separately on SHHS1 and SHHS2 from one code path "
+            "(analysis/modality_cohort.py). The SHHS2 windows were rebuilt and are bit-identical to the E19 cache. "
+            f"Test windows: SHHS1 {nrec['shhs1']['n_pos']} positives, SHHS2 {nrec['shhs2']['n_pos']}; recordings scored "
+            "sleep/wake only are left out, as in v3_scores."
+        ),
+        evaluation=(
+            "E15 strictest test (within-stage AUC, consolidated negatives, person bootstrap B=1000), windows ending at "
+            "onset and positives moved 5 s earlier (same negatives). Seed-averaged scores. Drop-one contribution = "
+            "AUC(full) - AUC(full without X), shared bootstrap, Holm over the file."
+        ),
+        result=(
+            f"Strictest at onset / 5 s before. SHHS1: {sig('shhs1')}. SHHS2: {sig('shhs2')}. Contribution at 5 s, SHHS1: "
+            f"{contrib('shhs1')}; SHHS2: {contrib('shhs2')}. Largest seed range {span:.3f}."
+        ),
+        why=(
+            "The visit-2 pattern holds on visit 1: EEG and oxygen carry a quiet-sleep signal that survives a 5-s gap, "
+            "breathing loses most of its advantage when the window ends before the event, chin EMG stays near 0.54, "
+            "and ECG adds nothing. Visit 1 scores are higher for the oxygen-containing sets."
+        ),
+        status="current. Supersedes the SHHS2-only scope of E19 and E21 (their numbers are reproduced within 0.002).",
+        source=(
+            "analysis/modality_cohort.py; pipeline_outputs/modality_ablation/cohorts/cohort_metrics.csv; "
+            "pipeline_outputs/modality_ablation/cohorts/cohort_paired.csv; pipeline_outputs/modality_ablation/cohorts/<cohort>/"
+        ),
+    )
+
+    early = lambda c, cfg: pick(ep, cohort=c, config=cfg, test_horizon_sec="5.0", slice=S)
+    sm_early = lambda c: ", ".join(
+        f"{lab} {float(early(c, k)['auc_trained_onset']):.3f} -> {float(early(c, k)['auc_trained_early']):.3f}"
+        for k, lab in (("emg", "chin"), ("resp", "breathing"), ("spo2", "SpO2"), ("eeg", "EEG"), ("all", "full set")))
+    rpk = lambda c, m, t, comp: pick(rp, cohort=c, model=m, test_set=t, comparison=comp)
+    cnn = lambda c: (f"{float(rpk(c, 'h5', 'v3h5', S)['auc_original']):.3f} -> "
+                     f"{float(rpk(c, 'h5', 'v3h5', S)['auc_retrained']):.3f} ({dci(rpk(c, 'h5', 'v3h5', S))})")
+    has = lambda c, m: any(r["cohort"] == c and r["model"] == m for r in rp)
+    rerun = rpk("shhs2", "h0rerun", "v3h5", S)
+    e23 = dict(
+        id="E23",
+        date=mdate(co / "early_paired.csv", rt / "retrain_paired.csv"),
+        question="Does a model trained on windows that end 5 s before onset warn better than the at-onset models?",
+        what=(
+            "Training and validation positives replaced by their windows ending 5 s before onset (dropped if a v3 rule "
+            "fails; negatives unchanged); everything else as before. Small models (chin, breathing, SpO2, EEG, full set; "
+            "3 seeds) on both visits; chin-EMG EfficientNet (v3 recipe) on both visits, plus an unchanged re-run on SHHS2 "
+            "to measure how much re-training alone moves the AUC."
+        ),
+        evaluation=(
+            "Same test windows for both models (positives 5 s before onset, v3 negatives); strictest within-stage AUC; "
+            "difference trained-early minus trained-at-onset with a shared person bootstrap; Holm over each file."
+        ),
+        result=(
+            f"Strictest 5 s before onset, trained at onset -> trained 5 s early. Small models, SHHS1: {sm_early('shhs1')}; "
+            f"SHHS2: {sm_early('shhs2')}. EfficientNet: SHHS1 {cnn('shhs1') if has('shhs1', 'h5') else 'not run'}; "
+            f"SHHS2 {cnn('shhs2')}. Plain re-run (SHHS2): {dci(rerun)}."
+        ),
+        why=(
+            "Chin EMG learns the same thing whichever end point it is trained on, and SpO2 and EEG change little: their "
+            "signal does not depend on the onset. Breathing and the full set gain at 5 s on SHHS1 (smaller and not "
+            "significant after Holm on SHHS2), so part of breathing's early-window signal is only found when it is "
+            "trained for it."
+        ),
+        status="current. The chin-EMG conclusion does not depend on how the model was trained.",
+        source=(
+            "analysis/modality_cohort.py; analysis/retrain_cnn.py; pipeline_outputs/modality_ablation/cohorts/early_paired.csv; "
+            "pipeline_outputs/v3_retrain/retrain_paired.csv; pipeline_outputs/v3_retrain/retrain_metrics.csv"
+        ),
+    )
+
+    rmk = lambda c, m, t, comp: pick(rm, cohort=c, model=m, test_set=t, comparison=comp)
+    AR = "arousal-preceded positives vs consolidated negatives"
+    AA = "arousal-preceded positives vs arousal-preceded negatives"
+    cnt = {r["cohort"]: r for r in cc}
+
+    def ctx_res(c):
+        if not has(c, "ctx"):
+            return f"{V[c]}: not run"
+        k = cnt[c]
+        return (f"{V[c]}: matched positives {k['ctx_positives']} of {k['v3_positives']} (after an arousal "
+                f"{k['ctx_pos_arousal']} vs {k['v3_pos_arousal']}). Original model, all windows, v3 test "
+                f"{ci(rmk(c, 'orig', 'v3', A), auc='auc')} vs matched test {ci(rmk(c, 'orig', 'ctx', A), auc='auc')}. "
+                f"Matched test, original -> arousal-matched model: strictest {dci(rpk(c, 'ctx', 'ctx', S))}, arousal vs "
+                f"arousal {dci(rpk(c, 'ctx', 'ctx', AA))}; arousal-preceded vs consolidated on the v3 test "
+                f"{float(rmk(c, 'orig', 'v3', AR)['auc']):.3f} -> {float(rmk(c, 'ctx', 'v3', AR)['auc']):.3f}")
+
+    e24 = dict(
+        id="E24",
+        date=mdate(rt / "retrain_metrics.csv"),
+        question="With arousal controlled in the sampler, does the chin EMG find a pre-event signal?",
+        what=(
+            "pipeline/windows_v3.py gained an optional context match: every positive is paired with a negative of the "
+            "same stage and the same preceding context at the window end (arousal in the previous 20 s, wake in the "
+            "previous 30 s, consolidated for 90 s, other). All windows rebuilt on both visits (seed design 'v3ctx'); "
+            "EfficientNet re-trained with the v3 recipe; original and re-trained models scored on the v3 and the "
+            "arousal-matched test sets."
+        ),
+        evaluation=(
+            "Plain AUC on all windows; within-stage AUC for the context slices and within stage-and-context on the "
+            "matched set; person bootstrap B=1000; paired differences against the original model, Holm over the file."
+        ),
+        result="; ".join(ctx_res(c) for c in V) + ".",
+        why=(
+            "Matching the arousal context in the test set alone lowers the original model's score, confirming that part "
+            "of the v3 AUC was the arousal burst. Training without that shortcut makes the model use arousals less "
+            "but does not find a better quiet-sleep signal."
+        ),
+        status="current. Closes the arousal-control item left open in E15.",
+        source=(
+            "pipeline/windows_v3.py (context option); analysis/retrain_cnn.py; pipeline_outputs/v3_retrain/retrain_metrics.csv; "
+            "pipeline_outputs/v3_retrain/retrain_paired.csv; pipeline_outputs/v3_retrain/ctx_counts.csv"
+        ),
+    )
+    return [e22, e23, e24]
+
+
+def gap_learned() -> str:
+    """'What we learned' item 7 (E22-E24), from the result CSVs."""
+    rt = OUT / "v3_retrain"
+    cm = load(OUT / "modality_ablation" / "cohorts" / "cohort_metrics.csv")
+    rp, rm = load(rt / "retrain_paired.csv"), load(rt / "retrain_metrics.csv")
+    S = "strictest: consolidated, no event in previous 120 s"
+    A = "all windows (plain ROC-AUC)"
+    q = lambda c, cfg: float(pick(cm, cohort=c, config=cfg, slice=S, horizon_sec="5.0", train_h="0.0")["auc"])
+    e = lambda c, m: pick(rp, cohort=c, model=m, test_set="v3h5", comparison=S)
+    x = lambda c, m: pick(rp, cohort=c, model=m, test_set="ctx", comparison=S)
+    o = lambda c, t: float(pick(rm, cohort=c, model="orig", test_set=t, comparison=A)["auc"])
+    return (f"The loose ends do not change this. On both visits EEG ({q('shhs1', 'eeg'):.3f}, {q('shhs2', 'eeg'):.3f}) and SpO2 "
+            f"({q('shhs1', 'spo2'):.3f}, {q('shhs2', 'spo2'):.3f}) keep a quiet-sleep signal 5 s before onset while chin EMG "
+            f"stays at {q('shhs1', 'emg'):.3f} and {q('shhs2', 'emg'):.3f} (E22). Training the chin EfficientNet on windows "
+            f"that end 5 s early gives {float(e('shhs1', 'h5')['auc_retrained']):.3f} and "
+            f"{float(e('shhs2', 'h5')['auc_retrained']):.3f} at 5 s (E23). Matching arousal context in the sampler lowers the "
+            f"original model from {o('shhs1', 'v3'):.3f} to {o('shhs1', 'ctx'):.3f} (SHHS1) and {o('shhs2', 'v3'):.3f} to "
+            f"{o('shhs2', 'ctx'):.3f} (SHHS2) on all windows, and re-training on matched windows gives "
+            f"{float(x('shhs1', 'ctx')['auc_retrained']):.3f} and {float(x('shhs2', 'ctx')['auc_retrained']):.3f} on the "
+            f"strictest test (E24).")
+
+
 def main() -> None:
     all_res = load(OUT / "emg_chin" / "all_results.csv")
     v2_60 = load(OUT / "comparison_readable.csv")
@@ -594,7 +754,7 @@ def main() -> None:
             f"Strictest test: SHHS1 EfficientNet {ci(v3_strict_s1, auc='auc')}; SHHS2 MobileNet {ci(v3_strict_s2, auc='auc')}."
         ),
         why=f"The easy positives are still post-arousal bursts. Arousal is not yet controlled in the sampler. Truly isolated consolidated sleep is about {strict_lo:.2f}-{strict_hi:.2f}.",
-        status="current. Arousal control is still open. Re-evaluated 2026-10-24 (person-level bootstrap, B=1000; first-of-night positives in the strictest test).",
+        status="current. Arousal is controlled in the sampler in E24. Re-evaluated 2026-10-24 (person-level bootstrap, B=1000; first-of-night positives in the strictest test).",
         source="analysis/v3_scores.py; pipeline_outputs/paper_analysis/tables/results/v3_context_auc.csv",
     )
 
@@ -735,7 +895,7 @@ def main() -> None:
         ),
         status=(
             "current comparison, re-evaluated 2026-10-24. Main model stays chin EMG. Original strictest numbers "
-            "(ablation_metrics.csv) are superseded by ablation_metrics_e15def*.csv."
+            "(ablation_metrics.csv) are superseded by ablation_metrics_e15def*.csv. Both visits, 3 seeds: E22."
         ),
         source=(
             "analysis/modality_ablation.py; analysis/modality_reeval.py; pipeline_outputs/modality_ablation/ablation_metrics.csv; "
@@ -779,12 +939,15 @@ def main() -> None:
             "not the event onset; ECG carries none. Possible sources (not tested): sub-threshold arousal or sleep-depth "
             "changes within a stage in the EEG, and unscored flow limitation lowering SpO2 before a scored event."
         ),
-        status="current. The full set's quiet-sleep signal is EEG plus SpO2.",
+        status="current. The full set's quiet-sleep signal is EEG plus SpO2. Replicated on SHHS1 in E22.",
         source=(
             "analysis/modality_signals.py; pipeline_outputs/modality_ablation/signals_metrics.csv; "
             "pipeline_outputs/modality_ablation/signals_paired.csv; pipeline_outputs/modality_ablation/signals/"
         ),
     )
+
+    for entry in gap_entries():
+        add(**entry)
 
     dest = OUT / "experiment_log"
     dest.mkdir(parents=True, exist_ok=True)
@@ -877,6 +1040,7 @@ def main() -> None:
         f"4. What still separates is arousal, not apnea. About {float(v3_share_s1['auc'])*100:.0f}% of v3 positives follow an arousal and those reach AUC about {min(arousal_cnn):.2f}-{max(arousal_cnn):.2f}, while the strictest consolidated-sleep test is {strict_lo:.3f}-{strict_hi:.3f}. In consolidated sleep the change over the 90 s before an isolated event is {cons['Change -10..0 vs -90..-60 (median dB)']} dB (level in the last 10 s {cons['Level -10..0 s (dB)']} dB).",
         f"5. The effect is neither shared nor stable: SHHS1 N2 I-squared is {float(meta_n2['I2_pct']):.1f}%, the 95% prediction interval crosses zero, and the within-person pre-event shift has ICC {f3(icc_shift['ICC_3_1'])} across visits. Changing the CNN does not change this.",
         f"6. {horizon_learned()}",
+        f"7. {gap_learned()}",
         "",
     ]
     md_path = dest / "experiment_table.md"

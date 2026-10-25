@@ -128,8 +128,12 @@ def test_records(datasets) -> list:
 
 # --- build -----------------------------------------------------------------
 
-def build_record(record: str, h: float) -> dict:
-    """Moved positives for one record; checks that horizon 0 reproduces the cache."""
+def build_record(record: str, h: float, out_root: Path | None = None, families=EMG_FAMILIES) -> dict:
+    """Moved positives for one record; checks that horizon 0 reproduces the cache.
+
+    out_root/families write the given families under out_root/<cohort>/<w>/<family> instead
+    (analysis.retrain_cnn builds training positives this way, away from the test cache).
+    """
     t_begin = time.time()
     cohort = record.split("-")[0]
     cfg = config_for_run(W, cohort, design="v3")
@@ -148,7 +152,7 @@ def build_record(record: str, h: float) -> dict:
                 and [int(x.stage) for x in wins0] == m0["stage"])
         out["h0_windows_identical"] = bool(same)
         if same:
-            for fam in EMG_FAMILIES:
+            for fam in families:
                 cached = np.load(h0_dir(cohort, fam) / f"{record}.npy", mmap_mode="r")
                 d = max(float(np.abs(_encode(fam, emg[x.start_idx:x.end_idx], fs, cfg) - cached[i]).max())
                         for i, x in enumerate(wins0))
@@ -191,9 +195,10 @@ def build_record(record: str, h: float) -> dict:
                 "stage": [int(x.stage) for _, x in kept],
                 "prev_gap": [None if not np.isfinite(x.prev_gap) else round(x.prev_gap, 3) for _, x in kept],
             }
-            for fam in EMG_FAMILIES:
+            for fam in families:
                 arrays = [_encode(fam, emg[x.start_idx:x.end_idx], fs, cfg) for _, x in kept]
-                write_patient_store(h_dir(h, cohort, fam), record, arrays, [1] * len(kept),
+                dest = out_root / cohort / window_tag(W) / fam if out_root else h_dir(h, cohort, fam)
+                write_patient_store(dest, record, arrays, [1] * len(kept),
                                     [x.event_type for _, x in kept], window_sec=W, extra=extra)
         # n_pos_h5 keeps the column name of the first (5 s) run; it is the count at this horizon.
         out.update(n_pos_h0=int(sum(m0["labels"])), n_neg_h0=int(len(m0["labels"]) - sum(m0["labels"])),
