@@ -360,12 +360,14 @@ def train_torch(model_name: str, cfg: Config, splits: Dict[str, List[dict]] | No
     LOG.info("Done %s. Best val PR-AUC=%.4f", model_name, best_metric)
 
 
-def train_sklearn(model_name: str, cfg: Config) -> None:
+def train_sklearn(model_name: str, cfg: Config, splits: Dict[str, List[dict]] | None = None) -> None:
+    """Fit from the manifest, or from given train/val rows (analysis re-training runs)."""
     LOG.info("Training sklearn model %s", model_name)
-    rows = load_rows(model_name, cfg)
-    if not rows:
-        raise RuntimeError(f"Empty manifest for {model_name}. Run preprocess first.")
-    splits = build_or_load_splits(rows, cfg)
+    if splits is None:
+        rows = load_rows(model_name, cfg)
+        if not rows:
+            raise RuntimeError(f"Empty manifest for {model_name}. Run preprocess first.")
+        splits = build_or_load_splits(rows, cfg)
     out_dir = cfg.paths.model_dir(model_name)
 
     X_train, y_train = FeatureDataset.load_xy(splits["train"])

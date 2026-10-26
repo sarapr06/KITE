@@ -65,13 +65,15 @@ score 5 seconds before the event, and taking either out of the full set lowers i
 is at chance. A published setup that uses 90 seconds of breathing to predict the next 30 seconds scored
 0.72 here (visit 2). That paper's "above 81% accuracy" was a different dataset and a different statistic.
 
-## Two more checks
+## Further checks
 
 Training for the warning. The networks above were trained on windows that end at the event and only tested on
 earlier ones. We re-trained the chin network (EfficientNet) on windows that end 5 seconds before the event. In quiet
 sleep, 5 seconds before, it stayed at 0.55 on visit 1 and went from 0.53 to 0.55 on visit 2; simply re-training the original network
 moves it by about
-0.01. The chin result does not depend on how the network was trained.
+0.01. Repeating this on visit 2 for every network (and three times for EfficientNet, and at 1 and 10
+seconds), every image network gains a little at 5 seconds (0.01 to 0.02) and ends at 0.54 to
+0.55; none of the gains survives correction for multiple tests. The chin result does not depend on how the network was trained.
 
 Controlling for brief awakenings. We changed how normal windows are picked: each event window is now paired with a
 normal window from the same sleep stage and the same recent history (for example, both just after a brief awakening).
@@ -79,6 +81,8 @@ On these matched windows the original chin network falls from 0.61 to
 0.57 on visit 1 and from 0.60 to 0.58
 on visit 2, and a network re-trained on them does no better in quiet sleep (0.54 and
 0.54, against 0.56 and 0.56).
+
+Where the brain and oxygen signal comes from. It is not hidden brief awakenings: a measure of short bursts of fast EEG too small to be scored as arousals barely separates the windows (0.51 and 0.52), and holding it fixed leaves the brain model (99-100% of its margin above chance) and the chin network (98-99%) almost untouched. Part of the brain signal is slightly lighter sleep within the same stage (more fast EEG activity); holding that fixed leaves 80-81% of it. Part of the oxygen signal is oxygen varying a little more in the minute before, as with small unscored desaturations; holding that fixed leaves 67-85%. Most of both is not explained by these simple measures.
 
 ## Recommendation
 

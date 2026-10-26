@@ -121,6 +121,11 @@ def horizon_learned() -> str:
     )
 
 
+def eff(rows: list[dict]) -> list[dict]:
+    """EfficientNet rows of the re-training tables (against the original checkpoint where paired)."""
+    return [r for r in rows if r.get("network", "efficientnet") == "efficientnet" and r.get("reference", "orig") == "orig"]
+
+
 def gap_entries() -> list[dict]:
     """E22-E24: both visits, training on earlier windows, arousal-matched sampling (read from the result CSVs)."""
     co = OUT / "modality_ablation" / "cohorts"
@@ -128,7 +133,7 @@ def gap_entries() -> list[dict]:
     S = "strictest: consolidated, no event in previous 120 s"
     A = "all windows (plain ROC-AUC)"
     cm, cp, ep = load(co / "cohort_metrics.csv"), load(co / "cohort_paired.csv"), load(co / "early_paired.csv")
-    rm, rp, cc = load(rt / "retrain_metrics.csv"), load(rt / "retrain_paired.csv"), load(rt / "ctx_counts.csv")
+    rm, rp, cc = eff(load(rt / "retrain_metrics.csv")), eff(load(rt / "retrain_paired.csv")), load(rt / "ctx_counts.csv")
     V = {"shhs1": "SHHS1", "shhs2": "SHHS2"}
     dci = lambda r: f"{float(r['change']):+.3f} [{float(r['lo']):+.3f} to {float(r['hi']):+.3f}]"
     sv = lambda c, cfg, h, th="0.0": ci(pick(cm, cohort=c, config=cfg, slice=S, horizon_sec=h, train_h=th), auc="auc")
@@ -256,14 +261,148 @@ def gap_entries() -> list[dict]:
             "pipeline_outputs/v3_retrain/retrain_paired.csv; pipeline_outputs/v3_retrain/ctx_counts.csv"
         ),
     )
-    return [e22, e23, e24]
+    return [e22, e23, e24] + extra_entries()
+
+
+def extra_entries() -> list[dict]:
+    """E25 (more networks, gaps, seeds) when its tables exist, and E26 (signal source, unscored arousals)."""
+    out = []
+    e25 = retrain_robustness_entry()
+    if e25:
+        out.append(e25)
+    ss = OUT / "signal_source"
+    if not (ss / "conditioned_auc.csv").exists():
+        return out
+    fa, ca, ia = load(ss / "feature_auc.csv"), load(ss / "conditioned_auc.csv"), load(ss / "interpretable_auc.csv")
+    V = {"shhs1": "SHHS1", "shhs2": "SHHS2"}
+    feat = lambda c, f: ci(pick(fa, cohort=c, feature=f, horizon_sec="5.0"), auc="auc")
+    cond = lambda c, m, f: pick(ca, cohort=c, model=m, condition_on=f, horizon_sec="5.0")
+    left = lambda c, m, f: (f"{float(cond(c, m, f)['auc_stage']):.3f} -> {float(cond(c, m, f)['auc_stage_and_feature']):.3f}"
+                            f" ({100 * float(cond(c, m, f)['share_left']):.0f}% of the margin left)")
+    inter = lambda c: ci(pick(ia, cohort=c, model="all measurements (logistic, out-of-fold)", horizon_sec="5.0"), auc="auc")
+
+    def res(c):
+        return (f"{V[c]}: alone, EEG beta {feat(c, 'eeg_beta')}, EEG delta {feat(c, 'eeg_delta')}, sub-threshold arousal "
+                f"index {feat(c, 'eeg_arousal_index')}, SpO2 SD over the previous 60 s {feat(c, 'spo2_sd60')}, time since "
+                f"the last arousal {feat(c, 't_since_arousal')}; all measurements together {inter(c)}. EEG model within "
+                f"beta quintiles {left(c, 'EEG (small model)', 'eeg_beta')}; SpO2 model within SpO2-SD quintiles "
+                f"{left(c, 'SpO2 (small model)', 'spo2_sd60')}; EEG model within all measurements "
+                f"{left(c, 'EEG (small model)', 'all measurements')}; chin EfficientNet within arousal-index quintiles "
+                f"{left(c, 'Chin EMG EfficientNet', 'eeg_arousal_index')}")
+
+    out.append(dict(
+        id="E26",
+        date=mdate(ss / "conditioned_auc.csv"),
+        question="Where does the EEG and oxygen quiet-sleep signal come from, and do unscored arousals explain what is left?",
+        what=(
+            "Strictest-test windows of the SHHS1 and SHHS2 test recordings (onset and 5 s before). Interpretable "
+            "measurements from the raw EDF and scoring: EEG relative band powers, an 8-30 Hz shift and a sub-threshold "
+            "arousal index (largest 3-s 8-30 Hz power over the previous 50 s), SpO2 level, slope and 60-s variability, chin "
+            "power, time since the last desaturation, respiratory event and arousal, hours since sleep onset, stage-bout "
+            "length (analysis/signal_source.py)."
+        ),
+        evaluation=(
+            "Within-stage AUC of each measurement; each model's AUC within stage x quintile of one measurement (or of an "
+            "out-of-fold logistic score of all of them), paired with a shared person bootstrap (B=1000), Holm."
+        ),
+        result="; ".join(res(c) for c in V) + ".",
+        why=(
+            "The EEG signal is partly lighter sleep within the scored stage (more beta, less delta) and the oxygen signal "
+            "partly SpO2 oscillation in the minute before (unscored desaturation cycles); most of each is not captured by "
+            "these measurements. A sub-threshold arousal burst does not separate the classes and explains none of the chin "
+            "or EEG signal."
+        ),
+        status="current. Closes the 'source untested' and 'scored arousals only' limitations of E21-E24, within these proxies.",
+        source=(
+            "analysis/signal_source.py; pipeline_outputs/signal_source/feature_auc.csv; "
+            "pipeline_outputs/signal_source/conditioned_auc.csv; pipeline_outputs/signal_source/interpretable_auc.csv"
+        ),
+    ))
+    return out
+
+
+def retrain_robustness_entry() -> dict | None:
+    """E25: other networks at 5 s, other gaps and extra seeds for EfficientNet (SHHS2)."""
+    rt = OUT / "v3_retrain"
+    if not (rt / "retrain_seeds.csv").exists():
+        return None
+    rp, sd = load(rt / "retrain_paired.csv"), load(rt / "retrain_seeds.csv")
+    if not any(r["network"] != "efficientnet" for r in rp):
+        return None
+    S = "strictest: consolidated, no event in previous 120 s"
+    NET = {"efficientnet": "EfficientNet", "mobilenet": "MobileNet", "resnet50": "ResNet-50", "vgg16": "VGG-16",
+           "dcnn_scalogram": "DCNN", "rf_mu": "random forest"}
+    dci = lambda r: f"{float(r['change']):+.3f} [{float(r['lo']):+.3f} to {float(r['hi']):+.3f}]"
+    q = lambda **kw: pick(rp, cohort="shhs2", comparison=S, **kw)
+    nets = "; ".join(f"{lab} {float(r['auc_original']):.3f} -> {float(r['auc_retrained']):.3f} ({dci(r)})"
+                     for n, lab in NET.items()
+                     for r in [x for x in rp if x["cohort"] == "shhs2" and x["network"] == n and x["model"] == "h5"
+                               and x["reference"] == "orig" and x["test_set"] == "v3h5" and x["comparison"] == S])
+    seeds = lambda k: ", ".join(f"{float(r['auc']):.3f}" for r in sorted(
+        (x for x in sd if x["network"] == "efficientnet" and x["kind"] == k and x["test_set"] == "v3h5"),
+        key=lambda x: int(x["seed"]) % 42))
+    avg = q(network="efficientnet", model="h5_avg", reference="h0rerun_avg", test_set="v3h5")
+    gaps = "; ".join(f"{h} s {float(r['auc_original']):.3f} -> {float(r['auc_retrained']):.3f} ({dci(r)})"
+                     for h in (1, 10)
+                     for r in [x for x in rp if x["cohort"] == "shhs2" and x["network"] == "efficientnet"
+                               and x["model"] == f"h{h}" and x["reference"] == "orig" and x["test_set"] == f"v3h{h}"
+                               and x["comparison"] == S])
+    n_sig = sum(1 for x in rp if x["cohort"] == "shhs2" and x["model"] == "h5" and x["reference"] == "orig"
+                and x["test_set"] == "v3h5" and x["comparison"] == S and float(x["p_holm"]) < 0.05)
+    return dict(
+        id="E25",
+        date=mdate(rt / "retrain_seeds.csv"),
+        question="Does E23 hold for the other networks, other gaps and repeated training runs?",
+        what=(
+            "SHHS2, v3 recipe. All six chin-EMG models re-trained on windows ending 5 s before onset; EfficientNet "
+            "re-trained three times (seeds 42, 1, 2) both on the v3 windows (plain re-run) and on the 5-s windows; "
+            "EfficientNet re-trained on windows ending 1 s and 10 s before onset (analysis/retrain_cnn.py)."
+        ),
+        evaluation=(
+            "Strictest within-stage AUC on the test windows at the trained gap; re-trained minus original on the same "
+            "windows, and seed-averaged 5-s runs minus seed-averaged re-runs, shared person bootstrap B=1000, Holm over "
+            "the file."
+        ),
+        result=(
+            f"Strictest 5 s before, original -> re-trained 5 s early: {nets}. EfficientNet seeds (42, 1, 2), re-run: "
+            f"{seeds('h0rerun')}; trained 5 s early: {seeds('h5')}; seed-averaged difference {dci(avg)}. Other gaps: "
+            f"{gaps}. {n_sig} of the six 5-s differences pass Holm."
+        ),
+        why=(
+            "Training on earlier windows lifts every CNN slightly (about +0.01 to +0.03, the same direction for all, none "
+            "significant after Holm; the random forest does not move) and leaves them near 0.55. At most a small learnable "
+            "pre-onset signal in the chin EMG, not a warning."
+        ),
+        status="current. Closes the one-network, one-gap, one-run limitation of E23.",
+        source=(
+            "analysis/retrain_cnn.py; pipeline_outputs/v3_retrain/retrain_paired.csv; "
+            "pipeline_outputs/v3_retrain/retrain_seeds.csv; pipeline_outputs/v3_retrain/retrain_metrics.csv"
+        ),
+    )
+
+
+def source_learned() -> str:
+    """'What we learned' item 8 (E26)."""
+    ss = OUT / "signal_source"
+    fa, ca = load(ss / "feature_auc.csv"), load(ss / "conditioned_auc.csv")
+    f = lambda c, x: float(pick(fa, cohort=c, feature=x, horizon_sec="5.0")["auc"])
+    sl = lambda c, m, x: 100 * float(pick(ca, cohort=c, model=m, condition_on=x, horizon_sec="5.0")["share_left"])
+    return (f"The EEG and oxygen signals are not hidden arousals. A sub-threshold EEG arousal index separates almost nothing "
+            f"({f('shhs1', 'eeg_arousal_index'):.3f}, {f('shhs2', 'eeg_arousal_index'):.3f}) and holding it fixed leaves "
+            f"{sl('shhs1', 'EEG (small model)', 'eeg_arousal_index'):.0f}% and "
+            f"{sl('shhs2', 'EEG (small model)', 'eeg_arousal_index'):.0f}% of the EEG model's margin and "
+            f"{sl('shhs1', 'Chin EMG EfficientNet', 'eeg_arousal_index'):.0f}% and "
+            f"{sl('shhs2', 'Chin EMG EfficientNet', 'eeg_arousal_index'):.0f}% of the chin network's. Part of the EEG "
+            f"signal is lighter sleep within the stage (beta {f('shhs1', 'eeg_beta'):.3f}, {f('shhs2', 'eeg_beta'):.3f}) and "
+            f"part of the oxygen signal is SpO2 oscillation in the minute before ({f('shhs1', 'spo2_sd60'):.3f}, "
+            f"{f('shhs2', 'spo2_sd60'):.3f}) (E26).")
 
 
 def gap_learned() -> str:
     """'What we learned' item 7 (E22-E24), from the result CSVs."""
     rt = OUT / "v3_retrain"
     cm = load(OUT / "modality_ablation" / "cohorts" / "cohort_metrics.csv")
-    rp, rm = load(rt / "retrain_paired.csv"), load(rt / "retrain_metrics.csv")
+    rp, rm = eff(load(rt / "retrain_paired.csv")), eff(load(rt / "retrain_metrics.csv"))
     S = "strictest: consolidated, no event in previous 120 s"
     A = "all windows (plain ROC-AUC)"
     q = lambda c, cfg: float(pick(cm, cohort=c, config=cfg, slice=S, horizon_sec="5.0", train_h="0.0")["auc"])
@@ -1041,6 +1180,7 @@ def main() -> None:
         f"5. The effect is neither shared nor stable: SHHS1 N2 I-squared is {float(meta_n2['I2_pct']):.1f}%, the 95% prediction interval crosses zero, and the within-person pre-event shift has ICC {f3(icc_shift['ICC_3_1'])} across visits. Changing the CNN does not change this.",
         f"6. {horizon_learned()}",
         f"7. {gap_learned()}",
+        *([f"8. {source_learned()}"] if (OUT / "signal_source" / "conditioned_auc.csv").exists() else []),
         "",
     ]
     md_path = dest / "experiment_table.md"

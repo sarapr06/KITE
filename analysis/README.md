@@ -46,7 +46,8 @@ SHHS1 EMG is 125 Hz resampled to 128 Hz; the v2 sweep trained 5 epochs.
 | `modality_signals.py` | oxygen, ECG, EEG alone and dropped from the full set, 3 seeds, strictest test at onset and 5 s before (E21) |
 | `modality_reeval.py` | E19 channel ablation re-scored with the E15 slice definitions, at onset and 5 s before (no retraining) |
 | `modality_cohort.py` | E19/E21 configs on SHHS1 and SHHS2 from one code path (E22), and small models trained on windows ending 5 s before onset (E23) |
-| `retrain_cnn.py` | chin EfficientNet re-trained 5 s before onset (E23) and on arousal-matched windows (`windows_v3` context option, E24), plus a plain re-run |
+| `retrain_cnn.py` | chin-EMG models re-trained before onset (E23; all networks, 1/5/10 s and 3 seeds in E25) and on arousal-matched windows (`windows_v3` context option, E24), plus plain re-runs |
+| `signal_source.py` | interpretable EEG/SpO2/scoring measurements on the strictest-test windows: what the EEG and oxygen signal is, and whether unscored arousals explain it (E26) |
 
 ## Run order
 
@@ -83,6 +84,9 @@ for c in shhs2 shhs1; do                               # both visits, early trai
   python -m analysis.retrain_cnn --phase score --cohort $c --device mps
 done                                                  # (h0rerun was run on SHHS2 only)
 python -m analysis.modality_cohort --phase eval; python -m analysis.retrain_cnn --phase eval
+# E25 (SHHS2): build --kinds h1 h10, --kinds h5 --families scalogram features_mu; train each model --variant h5,
+#   efficientnet --variant h0rerun_s1 h0rerun_s2 h5_s1 h5_s2 h1 h10; score --model <m>; eval
+python -m analysis.signal_source --workers 6           # E26
 python scripts/build_experiment_log.py; python scripts/update_pi_deck.py; python scripts/update_pi_note.py
 ```
 

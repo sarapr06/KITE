@@ -123,6 +123,8 @@ def main() -> None:
     co, rt = ma / "cohorts", PROJECT_ROOT / "pipeline_outputs" / "v3_retrain"
     cm, cp = pd.read_csv(co / "cohort_metrics.csv"), pd.read_csv(co / "cohort_paired.csv")
     ep, rm, rp = pd.read_csv(co / "early_paired.csv"), pd.read_csv(rt / "retrain_metrics.csv"), pd.read_csv(rt / "retrain_paired.csv")
+    rm_all, rp_all = rm, rp  # every network (E25)
+    rm, rp = rm[rm.network == "efficientnet"], rp[(rp.network == "efficientnet") & (rp.reference == "orig")]
     cc = pd.read_csv(rt / "ctx_counts.csv").set_index("cohort")
     VIS = {"shhs1": "Visit 1", "shhs2": "Visit 2"}
     AW = "all windows (plain ROC-AUC)"
@@ -197,6 +199,79 @@ def main() -> None:
     def orig_drop(v):
         r = rm[(rm.cohort == v) & (rm.model == "orig") & (rm.comparison == AW)].set_index("test_set").auc
         return f"{r['v3']:.3f} to {r['ctx']:.3f}" if "ctx" in r else "not run"
+
+
+    # E25-E26 ------------------------------------------------------------------
+    NET = {"efficientnet": "EfficientNet-B0", "mobilenet": "MobileNetV2", "resnet50": "ResNet-50", "vgg16": "VGG-16",
+           "dcnn_scalogram": "DCNN (scalogram)", "rf_mu": "Random forest"}
+    seeds_csv = rt / "retrain_seeds.csv"
+    e25_ready = (rp_all.network != "efficientnet").any() and seeds_csv.exists()
+
+    def e25_nets():
+        rows = ["| Network | Original, 5 s before | Trained 5 s early | Difference [95% CI] | Holm p |", "|---|---|---|---|---|"]
+        for n, l_ in NET.items():
+            r = rp_all[(rp_all.cohort == "shhs2") & (rp_all.network == n) & (rp_all.model == "h5") & (rp_all.reference == "orig")
+                       & (rp_all.test_set == "v3h5") & (rp_all.comparison == STRICT)]
+            if len(r):
+                r = r.iloc[0]
+                rows.append(f"| {l_} | {r.auc_original:.3f} | {r.auc_retrained:.3f} | {chg(r.change, r.lo, r.hi)} | {hp(r.p_holm)} |")
+        return "\n".join(rows)
+
+    def e25_seeds():
+        sd = pd.read_csv(seeds_csv)
+        sd = sd[(sd.cohort == "shhs2") & (sd.network == "efficientnet") & (sd.test_set == "v3h5")]
+        rows = ["| Training windows | Seed 42 | Seed 1 | Seed 2 |", "|---|---|---|---|"]
+        for k, l_ in (("h0rerun", "Ending at the start (re-runs)"), ("h5", "Ending 5 s before")):
+            v = sd[sd.kind == k].set_index("seed").auc
+            rows.append(f"| {l_} | " + " | ".join(f"{v.get(x, float('nan')):.3f}" for x in (42, 1, 2)) + " |")
+        return "\n".join(rows)
+
+    def e25_avg():
+        r = rp_all[(rp_all.network == "efficientnet") & (rp_all.model == "h5_avg") & (rp_all.reference == "h0rerun_avg")
+                   & (rp_all.test_set == "v3h5") & (rp_all.comparison == STRICT)].iloc[0]
+        return f"{r.auc_original:.3f} vs {r.auc_retrained:.3f}, difference {chg(r.change, r.lo, r.hi)} (Holm p {hp(r.p_holm)})"
+
+    def e25_gaps():
+        rows = ["| Gap | Original | Trained at that gap | Difference [95% CI] | Holm p |", "|---|---|---|---|---|"]
+        for h in (1, 5, 10):
+            r = rp_all[(rp_all.cohort == "shhs2") & (rp_all.network == "efficientnet") & (rp_all.model == f"h{h}")
+                       & (rp_all.reference == "orig") & (rp_all.test_set == f"v3h{h}") & (rp_all.comparison == STRICT)]
+            if len(r):
+                r = r.iloc[0]
+                rows.append(f"| {h} s | {r.auc_original:.3f} | {r.auc_retrained:.3f} | {chg(r.change, r.lo, r.hi)} | {hp(r.p_holm)} |")
+        return "\n".join(rows)
+
+    ss = PROJECT_ROOT / "pipeline_outputs" / "signal_source"
+    fa, cond = pd.read_csv(ss / "feature_auc.csv"), pd.read_csv(ss / "conditioned_auc.csv")
+    ia = pd.read_csv(ss / "interpretable_auc.csv")
+    FL = {"eeg_beta": "EEG beta power (15-30 Hz, share)", "eeg_delta": "EEG delta power (0.5-4 Hz, share)",
+          "eeg_arousal_index": "EEG sub-threshold arousal index", "spo2_sd60": "SpO2 variability, previous 60 s",
+          "spo2_rel": "SpO2 level vs the night's median", "t_since_arousal": "Time since the last scored arousal",
+          "t_since_desat": "Time since the last scored desaturation", "emg_db": "Chin muscle power"}
+
+    def e26_features():
+        rows = ["| Measurement | Visit 1 | Visit 2 |", "|---|---|---|"]
+        for f_, l_ in FL.items():
+            cells = [ci(*fa[(fa.cohort == v) & (fa.feature == f_) & (fa.horizon_sec == 5)].iloc[0][["auc", "lo", "hi"]])
+                     for v in VIS]
+            rows.append(f"| {l_} | " + " | ".join(cells) + " |")
+        r = [ci(*ia[(ia.cohort == v) & (ia.horizon_sec == 5) & ia.model.str.startswith("all measurements")].iloc[0][["auc", "lo", "hi"]])
+             for v in VIS]
+        rows.append(f"| All of the measurements together (logistic, out-of-fold) | {r[0]} | {r[1]} |")
+        return "\n".join(rows)
+
+    def e26_cond():
+        rows = ["| Model | Held fixed | Visit 1: AUC -> AUC (margin left) | Visit 2 |", "|---|---|---|---|"]
+        for m_, f_ in (("EEG (small model)", "eeg_arousal_index"), ("EEG (small model)", "eeg_beta"),
+                       ("EEG (small model)", "all measurements"), ("SpO2 (small model)", "spo2_sd60"),
+                       ("SpO2 (small model)", "all measurements"), ("Chin EMG EfficientNet", "eeg_arousal_index"),
+                       ("Chin EMG EfficientNet", "all measurements")):
+            cells = []
+            for v in VIS:
+                r = cond[(cond.cohort == v) & (cond.model == m_) & (cond.condition_on == f_) & (cond.horizon_sec == 5)].iloc[0]
+                cells.append(f"{r.auc_stage:.3f} -> {r.auc_stage_and_feature:.3f} ({100 * r.share_left:.0f}%)")
+            rows.append(f"| {m_} | {FL.get(f_, f_)} | " + " | ".join(cells) + " |")
+        return "\n".join(rows)
 
     # tables -----------------------------------------------------------------
     def headline():
@@ -467,6 +542,52 @@ Matching the test set alone lowers the original model's all-window score ({orig_
 arousals but does not find a better quiet-sleep signal (strictest change {ctx_change('shhs1', STRICT)} on visit 1,
 {ctx_change('shhs2', STRICT)} on visit 2).
 
+{f"""### 6.8 More networks, more gaps, more training runs (E25)
+
+6.6 re-trained one network (EfficientNet) once, at one gap. Here, on visit 2: every network re-trained on windows
+ending 5 s before the start; EfficientNet re-trained three times (seeds) both ways; and EfficientNet re-trained at 1
+and 10 s. Strictest test, 5 s before:
+
+{e25_nets()}
+
+Three training runs of EfficientNet each way, strictest test 5 s before (each run scored alone):
+
+{e25_seeds()}
+
+Averaging the three runs' scores removes most of the run-to-run noise. Trained at the start vs trained 5 s early:
+{e25_avg()}.
+
+Other gaps (EfficientNet, tested at the same gap it was trained for):
+
+{e25_gaps()}
+
+Training on earlier windows lifts every image network a little (about 0.01-0.03, always upward, none significant after
+the Holm correction; the random forest does not move), so the chin EMG may hold a small pre-onset pattern that a model
+can learn when trained for it. Every network still ends near 0.55: not a usable warning.
+""" if e25_ready else ""}
+### 6.9 What the EEG and oxygen signal is, and unscored arousals (E26)
+
+On the strictest-test windows (5 s before the start), each window was described with simple measurements from the
+raw recording and the scoring. How well each separates event windows from quiet sleep on its own (within-stage
+AUC [95% CI]):
+
+{e26_features()}
+
+Then each model's score was compared again with the comparison also held within fifths of one measurement (or of all
+of them combined). If a measurement explains the model, the AUC falls to 0.50; "margin left" is how much of the
+distance above 0.50 remains:
+
+{e26_cond()}
+
+* **Unscored arousals do not explain it.** A burst of fast EEG too short or small to be scored as an arousal separates
+  almost nothing, and holding it fixed leaves the EEG model and the chin network as they were. (E24 matched only
+  *scored* arousals; this covers the ones below the scoring rules, as far as one EEG channel can show them.)
+* **EEG: partly lighter sleep within the stage.** Before an event the EEG has a little more fast (beta) and a little
+  less slow (delta) activity than quiet sleep of the same stage; that explains about a fifth of the EEG model's margin.
+* **Oxygen: partly an oscillating SpO2.** In the minute before an event SpO2 varies a little more, as with small,
+  unscored desaturation cycles; that explains about a sixth to a third of the SpO2 model's margin.
+* Most of each model's signal is not captured by these simple measurements.
+
 ## 7. What it means
 
 1. **The original numbers were a little too high.** Part of the at-onset score comes from the last second or so before
@@ -477,23 +598,24 @@ arousals but does not find a better quiet-sleep signal (strictest change {ctx_ch
    {rng(s10.auc, signed=False)} at 10 s).
 3. **What this test cannot tell apart.** A drop in the first second fits "the event start was in the window", but it
    also fits a real warning sign that only appears in the final second. The data cannot separate those two.
-4. **It holds up under the follow-up checks.** Training the models for an early warning (6.6) or removing the arousal
-   shortcut from the sampler (6.7) does not make the chin EMG better in quiet sleep, and the other-signal result
-   (EEG and oxygen carry a signal 5 s ahead, ECG does not) is the same on both visits (6.5).
+4. **It holds up under the follow-up checks.** Training the models for an early warning (6.6, 6.8) or removing the
+   arousal shortcut from the sampler (6.7) does not make the chin EMG better in quiet sleep, and the other-signal result
+   (EEG and oxygen carry a signal 5 s ahead, ECG does not) is the same on both visits (6.5). That signal is not hidden
+   arousals; it is partly lighter sleep and a slightly oscillating SpO2 (6.9).
 
 ## 8. Limitations
 
-* **Re-training was done for one gap (5 s) and one image network (EfficientNet).** The other networks and gaps were
-  only tested, not re-trained, and each re-trained network is one training run (the plain re-run in 6.6 shows the
-  size of run-to-run changes).
+* **Re-training breadth.** Every network was re-trained at 5 s and EfficientNet at 1, 5 and 10 s with three seeds,
+  on visit 2; on visit 1 only EfficientNet at 5 s (one run) was re-trained.
 * **One way of scoring events.** SHHS hypopnea scoring rules and technicians' timing set where "the start" is; other
   datasets may differ.
 * **Hypopneas dominate** ({100 * hyp_share:.1f}% of the combined test positives), so apnea-specific statements are weak.
 * **Window context** (arousal, wake, quiet) is judged at the end of the window, so at larger gaps an arousal in the gap
   between window and event is not counted.
-* **Other signals** (6.3-6.6) use small one-network-per-signal models, three seeds, and only the 5-s gap. Where the
-  EEG and oxygen signal comes from was not tested.
-* **Arousal matching** (6.7) uses the scored arousals; arousals too small to be scored are not controlled.
+* **Other signals** (6.3-6.6) use small one-network-per-signal models, three seeds, and only the 5-s gap.
+* **Source of the signal** (6.9) is described with simple measurements from one EEG channel and a 1 Hz oximeter; they
+  explain part of it, not all, and associations are not mechanisms.
+* **Arousal matching** (6.7) uses scored arousals; unscored ones are covered only by the EEG proxy in 6.9.
 
 ## 9. Where everything is
 
@@ -512,14 +634,16 @@ arousals but does not find a better quiet-sleep signal (strictest change {ctx_ch
 | Single-signal and drop-one models (E21) | `pipeline_outputs/modality_ablation/signals_metrics.csv`, `signals_paired.csv`, `signals/` |
 | Other signals (E19) re-scored | `pipeline_outputs/modality_ablation/ablation_metrics_e15def.csv`, `_e15def_h5.csv`, `ablation_paired_change_h5.csv`, `reeval/` |
 | Both visits, other signals (E22) and trained 5 s early, small models (E23) | `pipeline_outputs/modality_ablation/cohorts/cohort_metrics.csv`, `cohort_paired.csv`, `early_paired.csv` |
-| EfficientNet re-trained 5 s early and arousal-matched (E23, E24) | `pipeline_outputs/v3_retrain/retrain_metrics.csv`, `retrain_paired.csv`, `ctx_counts.csv`, `predictions/` |
+| Re-trained models: 5 s early, arousal-matched, other networks, gaps, seeds (E23-E25) | `pipeline_outputs/v3_retrain/retrain_metrics.csv`, `retrain_paired.csv`, `retrain_seeds.csv`, `ctx_counts.csv`, `predictions/` |
+| Where the EEG/oxygen signal comes from, unscored arousals (E26) | `pipeline_outputs/signal_source/feature_auc.csv`, `conditioned_auc.csv`, `interpretable_auc.csv`, `features.parquet` |
 | Run log | `pipeline_outputs/v3_horizon5.log` |
 
 **Code:** `pipeline/windows_v3.py` (horizon option), `pipeline/representations/scalogram.py` (precision),
 `analysis/v3_scores.py` (person-level bootstrap, strictest fix), `analysis/v3_horizon.py` (this test),
 `analysis/fig_horizon.py` (figure), `scripts/write_horizon5_summary.py`, `scripts/write_horizon_explainer.py`,
 `scripts/build_experiment_log.py`, `scripts/update_pi_deck.py`, `scripts/update_pi_note.py`, `analysis/modality_reeval.py`, `analysis/modality_signals.py`, `analysis/modality_cohort.py` (E22, E23 small models),
-`analysis/retrain_cnn.py` (E23 EfficientNet, E24), `pipeline/train.py` (training from given windows).
+`analysis/retrain_cnn.py` (E23-E25 re-training, E24), `analysis/signal_source.py` (E26), `pipeline/train.py`
+(training from given windows).
 
 ## 10. How to reproduce it
 
@@ -545,6 +669,9 @@ python -m analysis.retrain_cnn --phase build --cohort shhs1         # and shhs2
 python -m analysis.retrain_cnn --phase train --cohort shhs1 --variant h5   # ctx; h0rerun (shhs2)
 python -m analysis.retrain_cnn --phase score --cohort shhs1         # and shhs2
 python -m analysis.retrain_cnn --phase eval
+#   more networks, gaps and seeds on SHHS2 (E25): build --kinds h1 h10 (stft) and --kinds h5 --families scalogram features_mu,
+#   train --model <m> --variant h5 | h1 | h10 | h0rerun_s1 | h5_s2 ..., score --model <m>, then eval
+python -m analysis.signal_source --workers 6                        # E26
 ```
 
 A 5-s build takes about 10 minutes for all {n_rec} recordings; scoring takes about 7 minutes per horizon on the GPU (about

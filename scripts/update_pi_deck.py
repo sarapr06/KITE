@@ -117,6 +117,8 @@ def refresh_other_signals(prs) -> None:
                 "(nothing).",
                 f"All signals together: {both('all', 5.0)} at 5 seconds before. Taking out EEG or oxygen lowers it "
                 "on both visits.",
+                "Not hidden awakenings: part of the EEG signal is slightly lighter sleep, part of the oxygen signal is "
+                "oxygen varying a little more in the minute before.",
             ])
         if title.startswith("Recommendation"):
             for par in s.shapes[1].text_frame.paragraphs:
@@ -138,6 +140,7 @@ def checks_slide(prs) -> None:
     """Text slide after 'Checking the onset timing': training 5 s early (E23) and arousal matching (E24)."""
     rt = PROJECT_ROOT / "pipeline_outputs" / "v3_retrain"
     rm, rp = pd.read_csv(rt / "retrain_metrics.csv"), pd.read_csv(rt / "retrain_paired.csv")
+    rm, rp = rm[rm.network == "efficientnet"], rp[(rp.network == "efficientnet") & (rp.reference == "orig")]
     pr = lambda v, m, t: rp[(rp.cohort == v) & (rp.model == m) & (rp.test_set == t) & (rp.comparison == STRICT)].iloc[0]
     aw = lambda v, m, t: rm[(rm.cohort == v) & (rm.model == m) & (rm.test_set == t)
                             & (rm.comparison == "all windows (plain ROC-AUC)")].auc.iloc[0]

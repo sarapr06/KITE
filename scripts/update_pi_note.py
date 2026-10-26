@@ -1,7 +1,7 @@
 """Refresh the E19-based parts of pipeline_outputs/pi_feedback_oct2026/NOTE_TO_PI_corrected.md.
 
 Rewrites the opening summary sentence on other signals, the "Adding other signals" section (both visits,
-E22: E15 slice definitions, at onset and 5 s before), the "Two more checks" section (E23, E24) and the
+E22: E15 slice definitions, at onset and 5 s before), the "Two more checks" section (E23-E26) and the
 recommendation, with every number read from pipeline_outputs/modality_ablation/ and pipeline_outputs/v3_retrain/.
 
     python scripts/update_pi_note.py
@@ -22,6 +22,27 @@ NOTE = PROJECT_ROOT / "pipeline_outputs" / "pi_feedback_oct2026" / "NOTE_TO_PI_c
 MA = PROJECT_ROOT / "pipeline_outputs" / "modality_ablation"
 STRICT = "strictest: consolidated, no event in previous 120 s"
 AROUSAL = "arousal-preceded positives vs consolidated negatives"
+
+
+def source_paragraph() -> str:
+    """E26: where the EEG and oxygen signal comes from, and unscored arousals."""
+    ss = PROJECT_ROOT / "pipeline_outputs" / "signal_source"
+    fa, cd = pd.read_csv(ss / "feature_auc.csv"), pd.read_csv(ss / "conditioned_auc.csv")
+    fa, cd = fa[fa.horizon_sec == 5], cd[cd.horizon_sec == 5]
+    f = lambda v, x: fa[(fa.cohort == v) & (fa.feature == x)].auc.iloc[0]
+    left = lambda m, x: [100 * cd[(cd.cohort == v) & (cd.model == m) & (cd.condition_on == x)].share_left.iloc[0]
+                         for v in ("shhs1", "shhs2")]
+    ar_eeg, ar_chin = left("EEG (small model)", "eeg_arousal_index"), left("Chin EMG EfficientNet", "eeg_arousal_index")
+    beta, sd = left("EEG (small model)", "eeg_beta"), left("SpO2 (small model)", "spo2_sd60")
+    return (f"Where the brain and oxygen signal comes from. It is not hidden brief awakenings: a measure of short bursts of "
+            f"fast EEG too small to be scored as arousals barely separates the windows ({f('shhs1', 'eeg_arousal_index'):.2f} "
+            f"and {f('shhs2', 'eeg_arousal_index'):.2f}), and holding it fixed leaves the brain model "
+            f"({min(ar_eeg):.0f}-{max(ar_eeg):.0f}% of its margin above chance) and the chin network "
+            f"({min(ar_chin):.0f}-{max(ar_chin):.0f}%) almost untouched. Part of the brain signal is slightly lighter sleep "
+            f"within the same stage (more fast EEG activity); holding that fixed leaves {min(beta):.0f}-{max(beta):.0f}% of it. "
+            f"Part of the oxygen signal is oxygen varying a little more in the minute before, as with small unscored "
+            f"desaturations; holding that fixed leaves {min(sd):.0f}-{max(sd):.0f}%. Most of both is not explained by these "
+            f"simple measures.\n")
 
 
 def main() -> None:
@@ -55,23 +76,31 @@ is at chance. A published setup that uses 90 seconds of breathing to predict the
 """
     rt = PROJECT_ROOT / "pipeline_outputs" / "v3_retrain"
     rm, rp = pd.read_csv(rt / "retrain_metrics.csv"), pd.read_csv(rt / "retrain_paired.csv")
+    rm, rp = rm[rm.network == "efficientnet"], rp[(rp.network == "efficientnet") & (rp.reference == "orig")]
     pr = lambda v, m, t: rp[(rp.cohort == v) & (rp.model == m) & (rp.test_set == t) & (rp.comparison == STRICT)].iloc[0]
     aw = lambda v, m, t: rm[(rm.cohort == v) & (rm.model == m) & (rm.test_set == t)
                             & (rm.comparison == "all windows (plain ROC-AUC)")].auc.iloc[0]
     h1, h2, re2 = pr("shhs1", "h5", "v3h5"), pr("shhs2", "h5", "v3h5"), pr("shhs2", "h0rerun", "v3h5")
     c1, c2 = pr("shhs1", "ctx", "ctx"), pr("shhs2", "ctx", "ctx")
+    allp = pd.read_csv(rt / "retrain_paired.csv")
+    early5 = allp[(allp.cohort == "shhs2") & (allp.model == "h5") & (allp.reference == "orig") & (allp.test_set == "v3h5")
+              & (allp.comparison == STRICT) & (allp.network != "rf_mu")]
+    gain_lo, gain_hi = early5.change.min(), early5.change.max()
+    end_lo, end_hi = early5.auc_retrained.min(), early5.auc_retrained.max()
 
     def went(r):
         a, b = f"{r.auc_original:.2f}", f"{r.auc_retrained:.2f}"
         return f"stayed at {a}" if a == b else f"went from {a} to {b}"
 
-    checks = f"""## Two more checks
+    checks = f"""## Further checks
 
 Training for the warning. The networks above were trained on windows that end at the event and only tested on
 earlier ones. We re-trained the chin network (EfficientNet) on windows that end 5 seconds before the event. In quiet
 sleep, 5 seconds before, it {went(h1)} on visit 1 and {went(h2)} on visit 2; simply re-training the original network
 moves it by about
-{abs(re2.change):.2f}. The chin result does not depend on how the network was trained.
+{abs(re2.change):.2f}. Repeating this on visit 2 for every network (and three times for EfficientNet, and at 1 and 10
+seconds), every image network gains a little at 5 seconds ({gain_lo:.2f} to {gain_hi:.2f}) and ends at {end_lo:.2f} to
+{end_hi:.2f}; none of the gains survives correction for multiple tests. The chin result does not depend on how the network was trained.
 
 Controlling for brief awakenings. We changed how normal windows are picked: each event window is now paired with a
 normal window from the same sleep stage and the same recent history (for example, both just after a brief awakening).
@@ -80,6 +109,7 @@ On these matched windows the original chin network falls from {aw('shhs1', 'orig
 on visit 2, and a network re-trained on them does no better in quiet sleep ({c1.auc_retrained:.2f} and
 {c2.auc_retrained:.2f}, against {c1.auc_original:.2f} and {c2.auc_original:.2f}).
 
+{source_paragraph()}
 """
     rec = ("If the goal is a real warning, the next experiment is EEG and oxygen (with breathing), tested with windows that "
            "end before the event and reported beside this hard test, not instead of it. This holds on both visits. ECG "
