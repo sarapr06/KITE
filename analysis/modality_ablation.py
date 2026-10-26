@@ -31,14 +31,14 @@ from sklearn.metrics import roc_auc_score
 from torch.utils.data import DataLoader, Dataset
 
 from analysis.common import parse_annotations_full, pre_event_context
-from pipeline.config import config_for_run
+from pipeline.config import PROJECT_ROOT, config_for_run
 from pipeline.io.annotations import filter_guard_events, parse_annotations, parse_hypnogram
 from pipeline.io.edf import read_edf_header, resample_to
 from pipeline.windows_v3 import extract_windows_v3, stable_seed
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
-ROOT = Path("/Volumes/MAK Drive/kite")
+ROOT = PROJECT_ROOT
 CACHE = ROOT / "pipeline_outputs" / "modality_ablation" / "cache"
 OUT = ROOT / "pipeline_outputs" / "modality_ablation"
 FS = 64.0

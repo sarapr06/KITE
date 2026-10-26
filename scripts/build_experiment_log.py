@@ -5,14 +5,19 @@ Numbers are read from pipeline_outputs tables at runtime.
 from __future__ import annotations
 
 import csv
+import sys
 from datetime import datetime
 from pathlib import Path
 
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-ROOT = Path("/Volumes/MAK Drive/kite")
+from openpyxl import Workbook  # noqa: E402
+from openpyxl.styles import Alignment, Font, PatternFill  # noqa: E402
+from openpyxl.utils import get_column_letter  # noqa: E402
+
+from pipeline.config import PROJECT_ROOT  # noqa: E402
+
+ROOT = PROJECT_ROOT
 OUT = ROOT / "pipeline_outputs"
 PA = OUT / "paper_analysis" / "tables"
 
