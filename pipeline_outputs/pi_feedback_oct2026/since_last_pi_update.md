@@ -12,6 +12,20 @@ fix, the E22 re-run it caused and the visit-1 retraining.
 > (`pi_update_corrected.pptx`), `NOTE_TO_PI_corrected.md`, `horizon_test_explained.md` and the experiment log now
 > carry the corrected numbers.
 
+### What changed since the earlier version of this file
+
+If an earlier copy of this file was already used for slides, these are the updates:
+1. **E27 and E28 visit-1 numbers are final** (the hold warning is gone). E27 visit 1: plain 0.722 → 0.725, within stage
+   0.713 → 0.718, strictest 0.657 → 0.660, fair 10-s windows 5 s before 0.596 → 0.597. E28 visit 1, events caught at
+   10 false alarms/h: 0.470 / 0.471 / 0.445 → 0.484 / 0.484 / 0.452 (0.1 / 1 / 10 s); chance 0.337 → 0.345;
+   isolated 0.197 → 0.206 against chance 0.261 → 0.267. Visit 2 is unchanged everywhere.
+2. **E25 now has visit 1** (section 1): no gain from training for the warning on visit 1.
+3. **Chin EfficientNet run time** added to E28 (section 5).
+4. **The visit-1 airflow problem is explained and fixed** (section 6), and **E22 was re-run** because of it.
+5. **Slide 10 of the last deck** ("Adding other signals") had wrong visit-1 numbers: breathing 5 s before 0.59 → 0.55,
+   at onset 0.68 → 0.65; all signals 5 s before 0.68 → 0.65. Nothing else in the last deck changed.
+6. Suggested slides 2, 10 and 11 below are updated.
+
 All paths below are relative to `/Volumes/MAK Drive/kite`. Scores are AUC: 0.50 is chance, 1.00 is perfect.
 "Strictest test" means sleep only, same sleep stage, quiet (consolidated) sleep, and no event in the previous
 2 minutes. It is the number to put on slides. Full rows with confidence intervals are in
@@ -19,27 +33,29 @@ All paths below are relative to `/Volumes/MAK Drive/kite`. Scores are AUC: 0.50 
 
 ---
 
-## 1. E25: does "train the chin network for the warning" hold up? (visit 2)
+## 1. E25: does "train the chin network for the warning" hold up? (both visits)
 
 **Question.** E23 re-trained one chin network (EfficientNet) on windows ending 5 s before the event. Does that hold
 for every network, for other gaps, and across repeated training runs?
 
 **Result (strictest test, 5 s before the event, original → re-trained):**
 
-| Model | Original | Re-trained 5 s early |
-|---|---|---|
-| EfficientNet | 0.530 | 0.551 |
-| MobileNet | 0.540 | 0.550 |
-| ResNet-50 | 0.533 | 0.550 |
-| VGG-16 | 0.527 | 0.545 |
-| DCNN | 0.533 | 0.550 |
-| Random forest | 0.539 | 0.541 |
+| Model | Visit 1, original | Visit 1, re-trained | Visit 2, original | Visit 2, re-trained |
+|---|---|---|---|---|
+| EfficientNet | 0.551 | 0.549 | 0.530 | 0.551 |
+| MobileNet | 0.554 | 0.546 | 0.540 | 0.550 |
+| ResNet-50 | 0.558 | 0.554 | 0.533 | 0.550 |
+| VGG-16 | 0.537 | 0.530 | 0.527 | 0.545 |
+| DCNN | 0.543 | 0.543 | 0.533 | 0.550 |
+| Random forest | 0.536 | 0.541 | 0.539 | 0.541 |
 
-- Every CNN moves up by about +0.01 to +0.03, all in the same direction, but **none survives multiple-comparison
-  correction**. All end up at about 0.55.
-- Three training seeds: 0.536, 0.530, 0.542 (plain re-run) versus 0.551, 0.552, 0.542 (5 s early). The
-  seed-averaged difference is +0.012 [−0.003 to +0.027].
-- **Take-home:** at most a small learnable pre-onset signal in the chin, not a warning.
+- **Visit 2:** every CNN moves up by about +0.01 to +0.03, all in the same direction, but **none survives
+  multiple-comparison correction**. All end up at about 0.55.
+- **Visit 1:** nothing moves (−0.008 to +0.006); none significant. Visit 1 starts at about 0.55 already.
+- Three training seeds, EfficientNet, seed-averaged difference: visit 2 +0.012 [−0.003 to +0.027], visit 1 +0.003
+  [−0.003 to +0.009].
+- **Take-home:** at most a small learnable pre-onset signal in the chin, not a warning. The chin sits at about 0.55
+  5 s before the event on both visits, however it is trained.
 
 **Files:** `analysis/retrain_cnn.py`, and in `pipeline_outputs/v3_retrain/` the files `retrain_paired.csv`,
 `retrain_seeds.csv` and `retrain_metrics.csv`.
@@ -179,6 +195,18 @@ stride and false-alarm rate), `stride_chance_v3w10.csv` (model vs chance), `stri
   | All signals | 0.740 | 0.721 | 0.680 | **0.653** | 0.622 |
   | Chin, EEG, oxygen, ECG | unchanged | | | | |
 
+  Corrected E22, strictest test, both visits (this replaces the table behind slide 10 of the last deck):
+
+  | Signals | Visit 1, at onset | Visit 1, 5 s before | Visit 2, at onset | Visit 2, 5 s before |
+  |---|---|---|---|---|
+  | Chin only | 0.539 | 0.535 | 0.541 | 0.536 |
+  | Breathing (airflow, chest, abdomen) | 0.648 | 0.551 | 0.594 | 0.551 |
+  | Chin + breathing | 0.651 | 0.558 | 0.597 | 0.556 |
+  | Oxygen | 0.632 | 0.627 | 0.589 | 0.582 |
+  | EEG | 0.635 | 0.631 | 0.603 | 0.610 |
+  | ECG | 0.524 | 0.522 | 0.494 | 0.492 |
+  | All of these | 0.721 | 0.653 | 0.655 | 0.622 |
+
   Surprise: **the wrong channel made breathing look better, not worse.** The whole drop is on the 562 test nights whose
   channel changed (breathing 5 s before, plain AUC: 0.631 → 0.580; the other nights stay at 0.585). So the unconnected input
   picks up some non-breathing interference (heart or movement, not identified) that carries pre-event information.
@@ -193,8 +221,6 @@ stride and false-alarm rate), `stride_chance_v3w10.csv` (model vs chance), `stri
 
 ## 7. Next
 
-- **Visit-1 retraining (E25 repeated on SHHS1):** done and in the experiment log. The small visit-2 gain from training
-  for the warning does not come back on visit 1.
 - **Open:** what the unconnected visit-1 "AIRFLOW" input picks up, and why it carries pre-event information.
 
 ---
@@ -202,7 +228,8 @@ stride and false-alarm rate), `stride_chance_v3w10.csv` (model vs chance), `stri
 ## Suggested slides (picking up after slide 12 of the last deck)
 
 1. **What's new:** E25, E26, SciNet, Vetter replication, stride. One line each.
-2. **E25:** the network table above. Message: "every network +0.01–0.03, none significant; chin stays at 0.55."
+2. **E25:** the network table above, both visits. Message: "visit 2 +0.01–0.03, visit 1 nothing; none significant;
+   chin stays at 0.55."
 3. **E26:** three bullets (no hidden arousals; EEG = lighter sleep; SpO2 = oscillation before).
 4. **SciNet:** full SHHS on the cluster; 102 models trained and evaluated in about an hour.
 5. **E27 setup:** their model in one picture (four signals → four small CNNs → added up), and what we kept from the
@@ -218,6 +245,7 @@ stride and false-alarm rate), `stride_chance_v3w10.csv` (model vs chance), `stri
 10. **Data check:** the visit-1 airflow channel (0.12 vs 0.9 breathing power), what it changed in E27 (airflow alone
     0.53 → 0.58) and in E22 (breathing 5 s before 0.59 → 0.55, now equal to visit 2). Message: "a mislabelled channel;
     fixed; conclusions hold."
-11. **Next steps:** visit-1 retraining result; what the unconnected channel picks up.
+11. **Next steps:** what the unconnected channel picks up; EEG and oxygen (with breathing) as the route to a real
+    warning, tested on windows that end before the event.
 
 No figures exist yet for E25–E28. Slides 7, 8 and 9 need charts, which can be made from the CSVs above.
