@@ -120,7 +120,7 @@ def main() -> None:
 
 
     # E22-E24 -----------------------------------------------------------------
-    co, rt = ma / "cohorts", PROJECT_ROOT / "pipeline_outputs" / "v3_retrain"
+    co, rt = ma / "cohorts2", PROJECT_ROOT / "pipeline_outputs" / "v3_retrain"
     cm, cp = pd.read_csv(co / "cohort_metrics.csv"), pd.read_csv(co / "cohort_paired.csv")
     ep, rm, rp = pd.read_csv(co / "early_paired.csv"), pd.read_csv(rt / "retrain_metrics.csv"), pd.read_csv(rt / "retrain_paired.csv")
     rm_all, rp_all = rm, rp  # every network (E25)
@@ -515,8 +515,13 @@ Contribution of each signal to the full set, 5 s before the start (paired bootst
 {e22_drop()}
 
 The visit-2 pattern holds on visit 1: EEG and oxygen keep their quiet-sleep signal when the window ends 5 s early,
-breathing loses most of its advantage, the chin stays near 0.54 and ECG adds nothing. Training runs agree to within
-{e22_span:.3f} AUC.
+breathing loses most of its advantage, the chin stays near 0.54 and ECG adds at most about 0.005. Training runs agree
+to within {e22_span:.3f} AUC.
+
+Visit-1 breathing uses the second airflow channel ("NEW AIR", "AUX" and variants) where a night has one. A first run
+took the channel labelled "AIRFLOW", which on those nights is an unconnected input; it picks up some non-breathing
+interference that carries pre-event information, and made every set with airflow look 0.02-0.04 better on visit 1.
+The first run is kept in `pipeline_outputs/modality_ablation/cohorts/`.
 
 ### 6.6 Training on windows that end before the start (E23)
 
@@ -640,7 +645,7 @@ distance above 0.50 remains:
 | Note and slides for the PI | `pipeline_outputs/pi_feedback_oct2026/NOTE_TO_PI_corrected.md`, `pi_update_corrected.pptx` (slides 4, 6, 9, 11) |
 | Single-signal and drop-one models (E21) | `pipeline_outputs/modality_ablation/signals_metrics.csv`, `signals_paired.csv`, `signals/` |
 | Other signals (E19) re-scored | `pipeline_outputs/modality_ablation/ablation_metrics_e15def.csv`, `_e15def_h5.csv`, `ablation_paired_change_h5.csv`, `reeval/` |
-| Both visits, other signals (E22) and trained 5 s early, small models (E23) | `pipeline_outputs/modality_ablation/cohorts/cohort_metrics.csv`, `cohort_paired.csv`, `early_paired.csv` |
+| Both visits, other signals (E22) and trained 5 s early, small models (E23) | `pipeline_outputs/modality_ablation/cohorts2/cohort_metrics.csv`, `cohort_paired.csv`, `early_paired.csv` |
 | Re-trained models: 5 s early, arousal-matched, other networks, gaps, seeds (E23-E25) | `pipeline_outputs/v3_retrain/retrain_metrics.csv`, `retrain_paired.csv`, `retrain_seeds.csv`, `ctx_counts.csv`, `predictions/` |
 | Where the EEG/oxygen signal comes from, unscored arousals (E26) | `pipeline_outputs/signal_source/feature_auc.csv`, `conditioned_auc.csv`, `interpretable_auc.csv`, `features.parquet` |
 | Run log | `pipeline_outputs/v3_horizon5.log` |

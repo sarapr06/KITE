@@ -100,7 +100,7 @@ def add_onset_slide(prs, cnn, share, s10, strict0) -> None:
 
 def refresh_other_signals(prs) -> None:
     """Slides 'Adding other signals' and 'Recommendation': both visits (E22), quiet sleep at onset and 5 s before."""
-    cm = pd.read_csv(PROJECT_ROOT / "pipeline_outputs" / "modality_ablation" / "cohorts" / "cohort_metrics.csv")
+    cm = pd.read_csv(PROJECT_ROOT / "pipeline_outputs" / "modality_ablation" / "cohorts2" / "cohort_metrics.csv")
     q = cm[(cm.slice == STRICT) & (cm.train_h == 0)].set_index(["config", "cohort", "horizon_sec"]).auc
     both = lambda c, h: f"{q[(c, 'shhs1', h)]:.2f} and {q[(c, 'shhs2', h)]:.2f}"
     for s in prs.slides:

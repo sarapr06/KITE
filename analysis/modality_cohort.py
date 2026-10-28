@@ -3,7 +3,7 @@
 E19/E21 (analysis.modality_ablation, modality_reeval, modality_signals) used SHHS2 only. This module
 runs the same recipe on SHHS1 and SHHS2 from one code path:
 
-Cache, one file per recording: pipeline_outputs/modality_ablation/cohorts/<cohort>/cache/<record>.npz
+Cache, one file per recording: pipeline_outputs/modality_ablation/cohorts2/<cohort>/cache/<record>.npz
   x, mask, label, stage, t_start, prev_gap, context   v3 10-s windows at onset, built exactly as
       modality_ablation.build_patient (same channels, 64 Hz, conditioning, seed, per-window z-score);
       prev_gap is inf for a positive with no earlier event that night and NaN for negatives;
@@ -26,6 +26,9 @@ Holm within each file.
     python -m analysis.modality_cohort --phase build --cohort shhs1 --workers 6
     python -m analysis.modality_cohort --phase train --cohort shhs1 --device mps
     python -m analysis.modality_cohort --phase eval
+
+cohorts2 is the SHHS1 re-run with the airflow channel fixed (modality_ablation.CHANNELS); its shhs2 is a link to
+cohorts/shhs2, which the fix does not change. cohorts/ is the first run, kept unchanged.
 """
 from __future__ import annotations
 
@@ -53,7 +56,7 @@ from pipeline.config import config_for_run
 from pipeline.io.annotations import parse_annotations, parse_hypnogram
 from pipeline.windows_v3 import _candidates, extract_windows_v3, stable_seed
 
-ROOT = OUT / "cohorts"
+ROOT = OUT / "cohorts2"
 COHORTS = ("shhs1", "shhs2")
 H = 5.0
 CONFIGS = {**E19_CONFIGS, **E21_CONFIGS}
@@ -244,12 +247,15 @@ def test_meta(files) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 # --- train and score --------------------------------------------------------
 
-def run_training(cohort: str, device, limit: int, configs, seeds) -> None:
+def run_training(cohort: str, device, limit: int, configs, seeds, train_only: bool = False) -> None:
+    """Train missing models, then score all of them on the test windows. train_only (for parallel jobs, which
+    would overwrite each other's scores.parquet) stops after training and writes its own training log."""
     files = files_by_split(cohort, limit)
     out = ROOT / cohort / ("smoke" if limit else "")
     (ROOT / cohort / "models").mkdir(parents=True, exist_ok=True)
-    te, te5 = load(files["test"]), load(files["test"], H)
-    pos5 = te5["label"] == 1
+    if not train_only:
+        te, te5 = load(files["test"]), load(files["test"], H)
+        pos5 = te5["label"] == 1
     scores, logs = [], []
     for train_h in (0.0, H):
         jobs = [(n, s) for n in configs for s in seeds if train_h == 0 or n in EARLY]
@@ -268,6 +274,8 @@ def run_training(cohort: str, device, limit: int, configs, seeds) -> None:
                 state, log = train(name, seed, data, device, chans=CONFIGS[name])
                 torch.save(state, path)
                 logs += [dict(r, cohort=cohort, train_h=train_h) for r in log]
+            if train_only:
+                continue
             idx = channel_idx(CONFIGS[name])
             model = LateFusion(len(idx))
             model.load_state_dict(state)
@@ -282,11 +290,11 @@ def run_training(cohort: str, device, limit: int, configs, seeds) -> None:
             print(f"{cohort} {name} train_h={train_h:g} s{seed}: test AUC at onset {_auc(te['label'], p0):.4f} "
                   f"({time.time() - t0:.0f}s)", flush=True)
         del data
-    sc = pd.concat(scores, ignore_index=True)
     out.mkdir(parents=True, exist_ok=True)
-    sc.to_parquet(out / "scores.parquet", index=False)
+    if not train_only:
+        pd.concat(scores, ignore_index=True).to_parquet(out / "scores.parquet", index=False)
     if logs:
-        log_path = out / "train_log.csv"
+        log_path = out / ("train_log.csv" if not train_only else f"train_log_{'+'.join(configs)}_s{'+'.join(map(str, seeds))}.csv")
         pd.DataFrame(logs).to_csv(log_path, mode="a", index=False, header=not log_path.exists())
 
 
@@ -372,11 +380,12 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="records per split (dry run)")
     ap.add_argument("--configs", nargs="*", default=list(CONFIGS))
     ap.add_argument("--seeds", type=int, nargs="*", default=list(SEEDS))
+    ap.add_argument("--train-only", action="store_true", help="train missing models, no scoring (parallel jobs)")
     args = ap.parse_args()
     if args.phase == "build":
         build(args.cohort, args.workers, args.limit)
     elif args.phase == "train":
-        run_training(args.cohort, torch.device(args.device), args.limit, args.configs, args.seeds)
+        run_training(args.cohort, torch.device(args.device), args.limit, args.configs, args.seeds, args.train_only)
     else:
         evaluate("smoke" if args.limit else "")
 

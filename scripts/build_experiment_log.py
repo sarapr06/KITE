@@ -133,7 +133,7 @@ def eff(rows: list[dict]) -> list[dict]:
 
 def gap_entries() -> list[dict]:
     """E22-E24: both visits, training on earlier windows, arousal-matched sampling (read from the result CSVs)."""
-    co = OUT / "modality_ablation" / "cohorts"
+    co = OUT / "modality_ablation" / "cohorts2"
     rt = OUT / "v3_retrain"
     S = "strictest: consolidated, no event in previous 120 s"
     A = "all windows (plain ROC-AUC)"
@@ -158,6 +158,9 @@ def gap_entries() -> list[dict]:
             "E19 and E21 configs (chin, breathing, chin+breathing, SpO2, ECG, EEG, full set, full set minus SpO2/ECG/EEG), "
             "same recipe and 3 seeds, trained and tested separately on SHHS1 and SHHS2 from one code path "
             "(analysis/modality_cohort.py). The SHHS2 windows were rebuilt and are bit-identical to the E19 cache. "
+            "SHHS1 airflow is read from the second airflow channel (NEW AIR, AUX and variants) where a night has one, as "
+            "in E27; the first SHHS1 run (modality_ablation/cohorts) took the channel labelled AIRFLOW, which on those "
+            "nights is an unconnected input. "
             f"Test windows: SHHS1 {nrec['shhs1']['n_pos']} positives, SHHS2 {nrec['shhs2']['n_pos']}; recordings scored "
             "sleep/wake only are left out, as in v3_scores."
         ),
@@ -173,12 +176,15 @@ def gap_entries() -> list[dict]:
         why=(
             "The visit-2 pattern holds on visit 1: EEG and oxygen carry a quiet-sleep signal that survives a 5-s gap, "
             "breathing loses most of its advantage when the window ends before the event, chin EMG stays near 0.54, "
-            "and ECG adds nothing. Visit 1 scores are higher for the oxygen-containing sets."
+            "and ECG adds at most 0.005. Visit 1 scores are higher for the oxygen-containing sets. With the right SHHS1 "
+            "airflow channel breathing 5 s before onset is the same on both visits; the first run was 0.02-0.04 higher "
+            "for every set with airflow, all of it on the nights that had the unconnected channel, which picks up some "
+            "non-breathing interference (power near 1-5 Hz) that carries pre-event information."
         ),
         status="current. Supersedes the SHHS2-only scope of E19 and E21 (their numbers are reproduced within 0.002).",
         source=(
-            "analysis/modality_cohort.py; pipeline_outputs/modality_ablation/cohorts/cohort_metrics.csv; "
-            "pipeline_outputs/modality_ablation/cohorts/cohort_paired.csv; pipeline_outputs/modality_ablation/cohorts/<cohort>/"
+            "analysis/modality_cohort.py; pipeline_outputs/modality_ablation/cohorts2/cohort_metrics.csv; "
+            "pipeline_outputs/modality_ablation/cohorts2/cohort_paired.csv; pipeline_outputs/modality_ablation/cohorts2/<cohort>/"
         ),
     )
 
@@ -218,7 +224,7 @@ def gap_entries() -> list[dict]:
         ),
         status="current. The chin-EMG conclusion does not depend on how the model was trained.",
         source=(
-            "analysis/modality_cohort.py; analysis/retrain_cnn.py; pipeline_outputs/modality_ablation/cohorts/early_paired.csv; "
+            "analysis/modality_cohort.py; analysis/retrain_cnn.py; pipeline_outputs/modality_ablation/cohorts2/early_paired.csv; "
             "pipeline_outputs/v3_retrain/retrain_paired.csv; pipeline_outputs/v3_retrain/retrain_metrics.csv"
         ),
     )
@@ -553,7 +559,7 @@ def vetter_entries() -> list[dict]:
 def vetter_learned() -> str:
     """'What we learned' item 9 (E27, E28)."""
     vm = load(OUT / "vetter2" / "vetter_metrics.csv")
-    cm = load(OUT / "modality_ablation" / "cohorts" / "cohort_metrics.csv")
+    cm = load(OUT / "modality_ablation" / "cohorts2" / "cohort_metrics.csv")
     S = "strictest: consolidated, no event in previous 120 s"
     a = lambda c, r, lag, cmp=S: float(pick(vm, cohort=c, run=r, test_lag=f"{float(lag):.1f}", comparison=cmp)["auc"])
     emg = lambda c: float(pick(cm, cohort=c, config="emg", slice=S, horizon_sec="5.0", train_h="0.0")["auc"])
@@ -585,7 +591,7 @@ def vetter_learned() -> str:
 def gap_learned() -> str:
     """'What we learned' item 7 (E22-E24), from the result CSVs."""
     rt = OUT / "v3_retrain"
-    cm = load(OUT / "modality_ablation" / "cohorts" / "cohort_metrics.csv")
+    cm = load(OUT / "modality_ablation" / "cohorts2" / "cohort_metrics.csv")
     rp, rm = eff(load(rt / "retrain_paired.csv")), eff(load(rt / "retrain_metrics.csv"))
     S = "strictest: consolidated, no event in previous 120 s"
     A = "all windows (plain ROC-AUC)"

@@ -50,7 +50,7 @@ def main() -> None:
     e0 = pd.read_csv(MA / "ablation_metrics_e15def.csv").set_index(["config", "slice"]).auc
     e5 = pd.read_csv(MA / "ablation_metrics_e15def_h5.csv").set_index(["config", "slice"]).auc
     avg = old[old.slice == "all test windows"].set_index("config").roc_auc
-    cm = pd.read_csv(MA / "cohorts" / "cohort_metrics.csv")
+    cm = pd.read_csv(MA / "cohorts2" / "cohort_metrics.csv")
     q = cm[(cm.slice == STRICT) & (cm.train_h == 0)].set_index(["config", "cohort", "horizon_sec"]).auc
     rows = [("emg", "Chin muscle only"), ("resp", "Breathing (airflow, chest, abdomen)"), ("emg_resp", "Chin + breathing"),
             ("spo2", "Oxygen"), ("eeg", "Brain (EEG)"), ("ecg", "Heart (ECG)"), ("all", "All of these")]

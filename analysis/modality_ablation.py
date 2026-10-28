@@ -47,7 +47,9 @@ WINDOW = 10.0
 # name, EDF label candidates, bandpass (low, high) or None for a low-passed slowly varying signal
 CHANNELS = [
     ("chin_emg", ["EMG", "Chin", "EMG1"], (10.0, 45.0)),
-    ("airflow", ["AIRFLOW", "NEW AIR", "NASAL"], (0.05, 5.0)),
+    # SHHS1 nights with "AIRFLOW" next to a second airflow label have a dead "AIRFLOW" channel (analysis.airflow_check),
+    # so the second label comes first; SHHS2 has only "AIRFLOW". The E22/E23 SHHS1 caches in cohorts/ predate this.
+    ("airflow", ["NEW AIR", "NEWAIR", "New A/F", "AUX", "AIRFLOW", "NASAL"], (0.05, 5.0)),
     ("thorax", ["THOR RES", "THOR", "THORACIC"], (0.05, 5.0)),
     ("abdomen", ["ABDO RES", "ABDO", "ABDOMEN"], (0.05, 5.0)),
     ("spo2", ["SaO2", "SAO2", "SpO2"], None),

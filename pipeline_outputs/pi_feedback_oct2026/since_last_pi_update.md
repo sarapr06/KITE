@@ -2,13 +2,15 @@
 
 The last deck (`pi_update_corrected.pptx`, 12 slides) went up to the arousal-matching check (E24) and the
 signal ablation (E22). New since then: **E25, E26, the move to SciNet, E27 and E28**, plus a visit-1 (SHHS1) data
-fix and the visit-1 retraining.
+fix, the E22 re-run it caused and the visit-1 retraining.
 
 > **Visit-1 airflow fixed, numbers below are final.** On about two-thirds of visit-1 nights the first E27 run took a
 > dead airflow channel (section 6). E27 and E28 were re-run with the right channel into `pipeline_outputs/vetter2`
 > and `stride2`; the first run stays in `vetter` and `stride`. Visit 2 came out identical, and on visit 1 only the
-> airflow-alone model changed much. **The same channel order is in the E22 signal ablation**
-> (`analysis/modality_ablation.py`), so its visit-1 airflow numbers in the last deck are suspect and need a re-run.
+> airflow-alone model changed much. **The same mix-up was in the E22 signal comparison shown in the last deck.**
+> It is re-run (section 6): visit-1 breathing and full-set scores were 0.02–0.04 too high. The deck
+> (`pi_update_corrected.pptx`), `NOTE_TO_PI_corrected.md`, `horizon_test_explained.md` and the experiment log now
+> carry the corrected numbers.
 
 All paths below are relative to `/Volumes/MAK Drive/kite`. Scores are AUC: 0.50 is chance, 1.00 is perfect.
 "Strictest test" means sleep only, same sleep stage, quiet (consolidated) sleep, and no event in the previous
@@ -161,21 +163,39 @@ stride and false-alarm rate), `stride_chance_v3w10.csv` (model vs chance), `stri
 **Result.**
 - Most visit-1 nights carry two airflow channels: one labelled "AIRFLOW" and a second labelled "NEW AIR", "AUX" or a
   variant. On those nights **the "AIRFLOW" channel is not airflow**: breathing-band power 0.12 against 0.86–0.96 for
-  the other channel, and correlation with chest effort 0.11 against 0.4–0.8.
+  the other channel, and correlation with chest effort 0.11 against 0.4–0.8. It looks like an unconnected input: no
+  unit, a near-zero trace with a few dozen distinct values, power near 1–2 Hz and 2–5 Hz.
 - Visit 2 has only "AIRFLOW", and it works.
 - With the second channel preferred, airflow alone on visit 1 goes from 0.533 to **0.583** (visit 2: 0.577). The
   four-signal model moves by under 0.01, because effort carries it. 179 visit-1 nights have only "AIRFLOW" and still
   use it.
-- **Knock-on:** the E22 signal ablation reads the channels in the same wrong order, so its visit-1 airflow result needs
-  a re-run.
+- **Knock-on, E22 re-run.** The E22 signal comparison read the channels in the same wrong order. Re-run on visit 1
+  with the right channel (all 30 small models, 3 seeds; 10 minutes on Trillium). Strictest test, visit 1:
 
-**Files:** `analysis/airflow_check.py`, `pipeline_outputs/vetter/airflow_check.csv` (per night and channel).
+  | Signals | First run, at onset | Re-run, at onset | First run, 5 s before | Re-run, 5 s before | Visit 2, 5 s before |
+  |---|---|---|---|---|---|
+  | Breathing | 0.677 | 0.648 | 0.590 | **0.551** | 0.551 |
+  | Chin + breathing | 0.680 | 0.651 | 0.595 | 0.558 | 0.556 |
+  | All signals | 0.740 | 0.721 | 0.680 | **0.653** | 0.622 |
+  | Chin, EEG, oxygen, ECG | unchanged | | | | |
 
-## 7. Still running / next
+  Surprise: **the wrong channel made breathing look better, not worse.** The whole drop is on the 562 test nights whose
+  channel changed (breathing 5 s before, plain AUC: 0.631 → 0.580; the other nights stay at 0.585). So the unconnected input
+  picks up some non-breathing interference (heart or movement, not identified) that carries pre-event information.
+  With the right channel, breathing 5 s before onset is identical on both visits (0.551).
+- **What the conclusions keep:** breathing still loses most of its edge 5 s early; EEG and oxygen still carry the
+  early signal; the chin is unchanged. Training for the warning (E23) still helps breathing on visit 1, but less
+  (+0.023 instead of +0.037). ECG now adds a tiny but significant +0.005 to the full set on visit 1.
 
-- **Visit-1 retraining (E25 repeated on SHHS1):** twelve training runs finished on Trillium, done by the other
-  session. Same picture as visit 2 (about +0.003, not significant); goes into the experiment log once copied to the drive.
-- **Re-run E22's visit-1 airflow** with the fixed channel order.
+**Files:** `analysis/airflow_check.py`, `pipeline_outputs/vetter/airflow_check.csv` (per night and channel). E22 re-run:
+`analysis/modality_cohort.py`, `scinet/e22_shhs1_job.sh`, results in `pipeline_outputs/modality_ablation/cohorts2/`
+(`cohort_metrics.csv`, `cohort_paired.csv`, `early_paired.csv`); the first run stays in `cohorts/`.
+
+## 7. Next
+
+- **Visit-1 retraining (E25 repeated on SHHS1):** done and in the experiment log. The small visit-2 gain from training
+  for the warning does not come back on visit 1.
+- **Open:** what the unconnected visit-1 "AIRFLOW" input picks up, and why it carries pre-event information.
 
 ---
 
@@ -195,7 +215,9 @@ stride and false-alarm rate), `stride_chance_v3w10.csv` (model vs chance), `stri
    breathing and chin models. Message: "1-s stride; run time is not the limit."
 9. **E28 chance:** model vs chance bars, all events vs isolated. Message: "beats chance overall, below chance on
    isolated events."
-10. **Data check:** the visit-1 airflow channel (two numbers: 0.12 vs 0.9 breathing power; 0.53 → 0.58).
-11. **Next steps:** visit-1 retraining result, E22 re-run.
+10. **Data check:** the visit-1 airflow channel (0.12 vs 0.9 breathing power), what it changed in E27 (airflow alone
+    0.53 → 0.58) and in E22 (breathing 5 s before 0.59 → 0.55, now equal to visit 2). Message: "a mislabelled channel;
+    fixed; conclusions hold."
+11. **Next steps:** visit-1 retraining result; what the unconnected channel picks up.
 
 No figures exist yet for E25–E28. Slides 7, 8 and 9 need charts, which can be made from the CSVs above.

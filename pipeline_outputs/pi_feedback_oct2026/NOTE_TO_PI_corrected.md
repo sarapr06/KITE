@@ -2,7 +2,7 @@
 
 Subject: Chin EMG before apnea — what we found, and what is not worth pursuing
 
-We asked whether the chin muscle signal in the Sleep Heart Health Study can warn that an apnea or hypopnea is about to start. The short answer is no, not in quiet sleep. The signal mostly tells us whether the person is awake and whether they just had a brief awakening. Adding breathing, oxygen, heart, and brain signals improves the average score. In the hard case, breathing adds little once the window ends before the event, and the full set reaches about 0.68 and 0.62 on visits 1 and 2, mostly from the brain signal and oxygen.
+We asked whether the chin muscle signal in the Sleep Heart Health Study can warn that an apnea or hypopnea is about to start. The short answer is no, not in quiet sleep. The signal mostly tells us whether the person is awake and whether they just had a brief awakening. Adding breathing, oxygen, heart, and brain signals improves the average score. In the hard case, breathing adds little once the window ends before the event, and the full set reaches about 0.65 and 0.62 on visits 1 and 2, mostly from the brain signal and oxygen.
 
 How to read the scores below: 0.50 is chance and 1.00 would be perfect. The range in brackets is a 95% confidence interval, calculated by resampling people rather than single windows.
 
@@ -51,16 +51,16 @@ training runs each). Quiet sleep with no recent event, scored the same way as th
 | Signals | Visit 1, window ends at the event | Visit 1, 5 s before | Visit 2, at the event | Visit 2, 5 s before |
 |---|---|---|---|---|
 | Chin muscle only | 0.54 | 0.54 | 0.54 | 0.54 |
-| Breathing (airflow, chest, abdomen) | 0.68 | 0.59 | 0.59 | 0.55 |
-| Chin + breathing | 0.68 | 0.60 | 0.60 | 0.56 |
+| Breathing (airflow, chest, abdomen) | 0.65 | 0.55 | 0.59 | 0.55 |
+| Chin + breathing | 0.65 | 0.56 | 0.60 | 0.56 |
 | Oxygen | 0.63 | 0.63 | 0.59 | 0.58 |
 | Brain (EEG) | 0.64 | 0.63 | 0.60 | 0.61 |
 | Heart (ECG) | 0.52 | 0.52 | 0.49 | 0.49 |
-| All of these | 0.74 | 0.68 | 0.66 | 0.62 |
+| All of these | 0.72 | 0.65 | 0.66 | 0.62 |
 
-Breathing looks helpful when the window ends at the event (0.68 and 0.59 on visits 1 and 2), but most of that is
+Breathing looks helpful when the window ends at the event (0.65 and 0.59 on visits 1 and 2), but most of that is
 the start of the event itself: a hypopnea is defined by the drop in airflow. Ending the window 5 seconds earlier brings
-breathing down to 0.59 and 0.55. The brain signal (EEG, 0.63 and 0.61) and oxygen (0.63 and 0.58) keep their
+breathing down to 0.55 and 0.55. The brain signal (EEG, 0.63 and 0.61) and oxygen (0.63 and 0.58) keep their
 score 5 seconds before the event, and taking either out of the full set lowers it on both visits; the heart signal (ECG)
 is at chance. A published setup that uses 90 seconds of breathing to predict the next 30 seconds scored
 0.72 here (visit 2). That paper's "above 81% accuracy" was a different dataset and a different statistic.
