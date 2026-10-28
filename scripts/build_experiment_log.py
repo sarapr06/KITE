@@ -266,7 +266,7 @@ def gap_entries() -> list[dict]:
             "pipeline_outputs/v3_retrain/retrain_paired.csv; pipeline_outputs/v3_retrain/ctx_counts.csv"
         ),
     )
-    return [e22, e23, e24] + extra_entries()
+    return [e22, e23, e24] + extra_entries() + vetter_entries()
 
 
 def extra_entries() -> list[dict]:
@@ -401,6 +401,132 @@ def source_learned() -> str:
             f"signal is lighter sleep within the stage (beta {f('shhs1', 'eeg_beta'):.3f}, {f('shhs2', 'eeg_beta'):.3f}) and "
             f"part of the oxygen signal is SpO2 oscillation in the minute before ({f('shhs1', 'spo2_sd60'):.3f}, "
             f"{f('shhs2', 'spo2_sd60'):.3f}) (E26).")
+
+
+def vetter_entries() -> list[dict]:
+    """E27 (Vetter et al. 2023 respiratory NAM on SHHS) and E28 (stride of the sliding window), when their tables exist."""
+    vm_path, ev_path = OUT / "vetter" / "vetter_metrics.csv", OUT / "stride" / "stride_events_v3w10.csv"
+    if not vm_path.exists():
+        return []
+    vm, vw = load(vm_path), load(OUT / "vetter" / "vetter_windows.csv")
+    V = {"shhs1": "SHHS1", "shhs2": "SHHS2"}
+    A, W, S = ("all windows (plain ROC-AUC)", "sleep windows, within stage",
+               "strictest: consolidated, no event in previous 120 s")
+    m = lambda c, r, lag, cmp: ci(pick(vm, cohort=c, run=r, test_lag=f"{float(lag):.1f}", comparison=cmp), auc="auc")
+    a = lambda c, r, lag, cmp=S: float(pick(vm, cohort=c, run=r, test_lag=f"{float(lag):.1f}", comparison=cmp)["auc"])
+    wake = lambda c: pick(vw, cohort=c, run="paper_lag15")
+    sig = {"airflow": "airflow", "effort": "effort", "hr": "heart rate", "spo2": "SpO2"}
+
+    def res27(c):
+        lags = ", ".join(f"{lag} s {a(c, f'paper_lag{lag}', lag):.3f}" for lag in (0, 15, 30, 60, 90, 120, 150))
+        alone = ", ".join(f"{lab} {a(c, f'paper_lag15_gap_{s}', 15):.3f}" for s, lab in sig.items())
+        alone_v3 = ", ".join(f"{lab} {a(c, f'v3w10_gap_{s}', 5):.3f}" for s, lab in sig.items())
+        return (f"{V[c]}: their design at 15 s, plain {m(c, 'paper_lag15', 15, A)}, within stage "
+                f"{m(c, 'paper_lag15', 15, W)}, strictest {m(c, 'paper_lag15', 15, S)} (controls "
+                f"{100 * float(wake(c)['neg_wake']):.0f}% wake, positives {100 * float(wake(c)['pos_wake']):.0f}%); "
+                f"strictest by lag {lags}; one signal at 15 s, strictest: {alone}. v3 windows, strictest: 10 s at onset "
+                f"{m(c, 'v3w10', 0, S)}, 5 s before {m(c, 'v3w10', 5, S)}; 30 s at onset {m(c, 'v3w30', 0, S)}, 15 s "
+                f"before {m(c, 'v3w30', 15, S)}; one signal, 10 s window 5 s before: {alone_v3}")
+
+    e27 = dict(
+        id="E27",
+        date=mdate(vm_path),
+        question=("Does the Vetter et al. (2023) neonatal apnea model, with their preprocessing, predict apnea/hypopnea on "
+                  "SHHS, and how much of it survives our tests?"),
+        what=(
+            "Their published code re-implemented on SHHS1 and SHHS2 (analysis/vetter_nam.py). Four of their six inputs "
+            "(airflow, thoracic plus abdominal effort, heart rate, SpO2; SHHS has no PPG or PCO2), decimated to 5 Hz, "
+            "z-scored per window, heart rate and SpO2 scaled to [-1, 1] over 50-240 bpm and 60-100%. Neural additive model "
+            "with one small CNN per signal, BCE, AdamW lr 1e-4, batch 64, 10 epochs, last epoch kept, per-recording "
+            "class-balanced sampling. Their windows (30 s ending 0-150 s before onset, controls at least 3 min from any "
+            "event) and our v3 windows (10 s and 30 s, at onset and half a window before); one-signal versions of both. "
+            "Three seeds averaged, v3 patient splits."
+        ),
+        evaluation=("Plain AUC, within-stage AUC on sleep windows and the strictest test, person bootstrap B=1000, on the "
+                    "test recordings of each visit."),
+        result="; ".join(res27(c) for c in V) + ".",
+        why=(
+            "Their design reproduces their headline on SHHS2, but part of it is wake: its controls are far more often "
+            "wake than its positives, so the within-stage AUC is about 0.07 lower (on SHHS1 the wake gap and the drop are "
+            "small). The strictest test lowers both further. Effort carries most of the signal on its own. The strictest AUC "
+            "falls with lag and then levels off near 0.61-0.65 from 60 to 150 s, so far from any event it still separates "
+            "event-prone stretches of the night rather than giving a warning. Their controls sit at least 3 min from any "
+            "event, so their-design numbers are not comparable to v3 ones. On v3 windows the respiratory model is well "
+            "above chin EMG at onset and still above it 5 s before, but drops by about 0.09-0.13 over those 5 s, so much of "
+            "the onset margin is the event itself starting. Airflow alone is much weaker on SHHS1 than SHHS2 (not yet "
+            "explained; SHHS1 records it under several channel labels)."
+        ),
+        status="current. Respiratory comparison for the chin-EMG results (E20-E26).",
+        source=("analysis/vetter_nam.py; scinet/vetter_train_job.sh; pipeline_outputs/vetter/vetter_metrics.csv; "
+                "pipeline_outputs/vetter/vetter_windows.csv"),
+    )
+    if not ev_path.exists():
+        return [e27]
+    ev = load(ev_path)
+    tm = [r for r in load(OUT / "stride" / "stride_timing_v3w10_shhs2.csv") if r["threads"] == "1"]
+    e = lambda c, st, fa=10: pick(ev, cohort=c, stride_sec=str(float(st)), fa_target_per_h=str(float(fa)))
+    cost = lambda st: sum(float(r["sec_per_hour"]) for r in tm if float(r["stride_sec"]) == st) / \
+        sum(1 for r in tm if float(r["stride_sec"]) == st)
+    lat = sum(float(r["latency_ms_one_window"]) for r in tm) / len(tm)
+
+    def res28(c):
+        sens = ", ".join(f"{st:g} s {float(e(c, st)['sensitivity']):.3f}" for st in (0.1, 0.5, 1, 2, 5, 10))
+        return (f"{V[c]} ({e(c, 1)['test_nights']} test nights, {int(e(c, 1)['events']):,} events): sensitivity at 10 "
+                f"false alarms/h by stride {sens}; isolated events {float(e(c, 0.1)['sensitivity_isolated']):.3f} at "
+                f"0.1 s, {float(e(c, 10)['sensitivity_isolated']):.3f} at 10 s; at 2 false alarms/h "
+                f"{float(e(c, 0.1, 2)['sensitivity']):.3f} at 0.1 s and {float(e(c, 10, 2)['sensitivity']):.3f} at 10 s; "
+                f"median lead {float(e(c, 1)['median_lead_sec']):.0f} s")
+
+    e28 = dict(
+        id="E28",
+        date=mdate(ev_path),
+        question="How often does the sliding 10-s window need to move: does a finer stride catch more events, and what does it cost?",
+        what=(
+            "The E27 respiratory model on 10-s v3 windows (three seeds averaged) scored over whole nights every 0.1 s on "
+            "every test night and 150 validation nights per visit, then read at strides of 0.1, 0.25, 0.5, 1, 2, 5 and 10 s "
+            "(analysis/stride_sweep.py). An alarm is an upward threshold crossing with a 30-s refractory period; an event "
+            "counts as caught by an alarm in the 60 s before its onset. Run time measured on 3 whole nights, 1 and 4 CPU "
+            "threads."
+        ),
+        evaluation=("Threshold set on the validation nights for 2, 5 and 10 false alarms per hour, applied to the test "
+                    "nights; sensitivity for all and for isolated events (none in the previous 120 s), median lead time."),
+        result=("; ".join(res28(c) for c in V) + f". Compute on 1 thread, 3 models: {cost(0.1):.2f} s per hour of "
+                f"recording at 0.1 s, {cost(1):.2f} s at 1 s, {cost(10):.3f} s at 10 s; one window {lat:.1f} ms."),
+        why=(
+            "Consecutive windows at sub-second strides share almost all their samples, so the score barely changes "
+            "between them and the same alarms fire: sensitivity is flat from 0.1 s to 2 s and only 1-2.5 points lower at "
+            "10 s. Cost grows with the number of windows, ten-fold per ten-fold finer stride. A 1-s stride keeps the 0.1-s "
+            "detection at a tenth of the cost; for this small model even 0.1 s is cheap. Sensitivity itself is low, and "
+            "lower still for isolated events. Events are frequent, so some alarms land before an event by chance; no "
+            "random-alarm baseline yet."
+        ),
+        status="current. Respiratory model only; the chin EfficientNet costs far more per window and is not yet timed.",
+        source=("analysis/stride_sweep.py; pipeline_outputs/stride/stride_events_v3w10.csv; "
+                "pipeline_outputs/stride/stride_timing_v3w10_shhs2.csv"),
+    )
+    return [e27, e28]
+
+
+def vetter_learned() -> str:
+    """'What we learned' item 9 (E27, E28)."""
+    vm = load(OUT / "vetter" / "vetter_metrics.csv")
+    cm = load(OUT / "modality_ablation" / "cohorts" / "cohort_metrics.csv")
+    S = "strictest: consolidated, no event in previous 120 s"
+    a = lambda c, r, lag, cmp=S: float(pick(vm, cohort=c, run=r, test_lag=f"{float(lag):.1f}", comparison=cmp)["auc"])
+    emg = lambda c: float(pick(cm, cohort=c, config="emg", slice=S, horizon_sec="5.0", train_h="0.0")["auc"])
+    out = (f"A respiratory model built the way Vetter et al. (2023) built theirs reaches their headline on SHHS2 "
+           f"({a('shhs2', 'paper_lag15', 15, 'all windows (plain ROC-AUC)'):.3f} plain), but "
+           f"{a('shhs1', 'paper_lag15', 15):.3f} and {a('shhs2', 'paper_lag15', 15):.3f} on the strictest test. On v3 "
+           f"windows ending 5 s before onset it gives {a('shhs1', 'v3w10', 5):.3f} and {a('shhs2', 'v3w10', 5):.3f}, "
+           f"against {emg('shhs1'):.3f} and {emg('shhs2'):.3f} for chin EMG; effort carries most of it (E27).")
+    ev_path = OUT / "stride" / "stride_events_v3w10.csv"
+    if ev_path.exists():
+        ev = load(ev_path)
+        s = lambda c, st: float(pick(ev, cohort=c, stride_sec=str(float(st)), fa_target_per_h="10.0")["sensitivity"])
+        out += (f" Moving the window every 1 s instead of every 0.1 s gives the same alarms (sensitivity at 10 false "
+                f"alarms/h {s('shhs1', 0.1):.3f} vs {s('shhs1', 1):.3f}, {s('shhs2', 0.1):.3f} vs {s('shhs2', 1):.3f}) at a "
+                f"tenth of the compute (E28).")
+    return out
 
 
 def gap_learned() -> str:
@@ -1186,6 +1312,7 @@ def main() -> None:
         f"6. {horizon_learned()}",
         f"7. {gap_learned()}",
         *([f"8. {source_learned()}"] if (OUT / "signal_source" / "conditioned_auc.csv").exists() else []),
+        *([f"9. {vetter_learned()}"] if (OUT / "vetter" / "vetter_metrics.csv").exists() else []),
         "",
     ]
     md_path = dest / "experiment_table.md"
