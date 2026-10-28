@@ -5,6 +5,7 @@ Numbers are read from pipeline_outputs tables at runtime.
 from __future__ import annotations
 
 import csv
+import statistics
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -272,7 +273,180 @@ def gap_entries() -> list[dict]:
             "pipeline_outputs/v3_retrain/retrain_paired.csv; pipeline_outputs/v3_retrain/ctx_counts.csv"
         ),
     )
-    return [e22, e23, e24] + extra_entries() + vetter_entries()
+    return [e22, e23, e24] + extra_entries() + vetter_entries() + check_entries()
+
+
+def check_learned() -> str:
+    """'What we learned' item 10 (E29-E31)."""
+    ec = load(OUT / "event_chance" / "event_chance.csv")
+    g = lambda c, m, k: float(pick(ec, cohort=c, model=m, fa_target_per_h="10.0")[k])
+    models = ("nam_v3w10", "chin_effnet", "small_emg", "small_resp", "small_spo2", "small_eeg", "small_all")
+    iso = [g(c, m, "minus_chance_isolated") for c in ("shhs1", "shhs2") for m in models]
+    sens = load(OUT / "vetter2" / "airflow_only_sensitivity.csv")
+    shift = max(abs(float(a["auc"]) - float(b["auc"])) for a in sens for b in sens
+                if a["experiment"] == b["experiment"] and a["model"] == b["model"] and a["lag_sec"] == b["lag_sec"]
+                and a["test_set"] != b["test_set"])
+    return (f"Over whole nights no model warns of isolated events: against blind alarms at the same rate (10 false "
+            f"alarms/h) every model is between {min(iso):+.3f} and {max(iso):+.3f} on them, the chin models at the top "
+            f"and EEG, oxygen, all signals and the respiratory model below chance; EEG is below chance even on all events "
+            f"({g('shhs1', 'small_eeg', 'minus_chance'):+.3f}, {g('shhs2', 'small_eeg', 'minus_chance'):+.3f}) (E29). "
+            "Hypopneas make up nearly all strictest-test positives and apneas show no difference that repeats (E30). On "
+            "most SHHS1 nights the channel labelled AIRFLOW is an unconnected input; reading the working channel changes "
+            f"E22 and E27, and the nights without one move no result by more than {shift:.3f} (E31).")
+
+
+def check_entries() -> list[dict]:
+    """E29-E31: event-level chance for the chin and other-signal models, event type, the SHHS1 airflow channel."""
+    out = []
+    S = "strictest: consolidated, no event in previous 120 s"
+    V = {"shhs1": "SHHS1", "shhs2": "SHHS2"}
+    med = lambda xs: float(statistics.median([float(x) for x in xs if x not in ("", "nan")]))
+
+    ec_path = OUT / "event_chance" / "event_chance.csv"
+    if ec_path.exists():
+        ec = load(ec_path)
+        M = (("nam_v3w10", "respiratory model"), ("chin_effnet", "chin EfficientNet"), ("small_emg", "chin small model"),
+             ("small_resp", "breathing"), ("small_spo2", "SpO2"), ("small_eeg", "EEG"), ("small_all", "all signals"))
+        g = lambda c, m: pick(ec, cohort=c, model=m, fa_target_per_h="10.0")
+        d = lambda r, k: f"{float(r[k]):+.3f} [{float(r[k + '_lo']):+.3f} to {float(r[k + '_hi']):+.3f}]"
+        res = lambda c: "; ".join(
+            f"{lab} {float(g(c, m)['sensitivity']):.3f} vs {float(g(c, m)['chance_sensitivity']):.3f} "
+            f"({d(g(c, m), 'minus_chance')}), isolated {float(g(c, m)['sensitivity_isolated']):.3f} vs "
+            f"{float(g(c, m)['chance_sensitivity_isolated']):.3f} ({d(g(c, m), 'minus_chance_isolated')})" for m, lab in M)
+        iso_max = max(float(g(c, m)["minus_chance_isolated"]) for c in V for m, _ in M)
+        out.append(dict(
+            id="E29",
+            date=mdate(ec_path),
+            question="Does any model, run over whole nights, warn of isolated events better than blind alarms at the same rate?",
+            what=("E28's whole-night alarm test (1-s stride; thresholds on 150 validation nights for 2, 5 and 10 false "
+                  "alarms/h; 30-s refractory; an event caught by an alarm in the 60 s before onset; chance from each night's "
+                  "score track shifted against its events, 20 shifts) for the chin EfficientNet and the E22 small models "
+                  "(chin, breathing, SpO2, EEG, all signals; analysis/event_chance.py), with the E27 respiratory model read "
+                  "from its E28 tracks so all go through the same code. Inputs checked equal to the training path."),
+            evaluation=("Sensitivity for all events and isolated events (none in the previous 120 s); model minus chance with "
+                        "a night bootstrap (B=1000), real and chance counts resampled together."),
+            result="Caught at 10 false alarms/h, model vs chance (model minus chance). " + " ".join(
+                f"{V[c]} ({g(c, 'chin_effnet')['nights']} test nights): {res(c)}." for c in V),
+            why=("Events are frequent, so blind alarms already catch a tenth to a third of them. The respiratory and oxygen "
+                 "models beat that on events overall but fall below it on isolated events: they fire in event-dense "
+                 "stretches. EEG, the best single signal at the window level, is below chance even overall, so its "
+                 "quiet-sleep signal does not turn into well-timed alarms over a whole night. Only the chin models stay at "
+                 f"or slightly above chance on isolated events (at most {iso_max:+.3f}), in line with their arousal signal "
+                 "(E15, E24): an alarm on an arousal sometimes precedes the next event. No model gives a useful warning of "
+                 "an event that follows a quiet stretch."),
+            status="current. Extends E28 to every model; the event-level counterpart of E14-E25.",
+            source=("analysis/event_chance.py; scinet/e29_job.sh; pipeline_outputs/event_chance/event_chance.csv; "
+                    "pipeline_outputs/event_chance/event_chance_nights.csv; pipeline_outputs/event_chance/<model>/<cohort>/scores/"),
+        ))
+
+    et_path = OUT / "event_type" / "event_type_auc.csv"
+    if et_path.exists():
+        et = load(et_path)
+        g = lambda c, m, h, e: pick(et, cohort=c, model=m, horizon_sec=h, events=e)
+        M = (("chin_effnet", "chin EfficientNet"), ("small_emg", "chin small model"), ("small_resp", "breathing"),
+             ("small_spo2", "SpO2"), ("small_eeg", "EEG"), ("small_all", "all signals"))
+        res = lambda c: "; ".join(f"{lab} {ci(g(c, m, '5.0', 'hypopnea'), auc='auc')} / "
+                                  f"{ci(g(c, m, '5.0', 'apnea (OA, MA)'), auc='auc')}" for m, lab in M)
+        n = lambda c, e: int(g(c, "chin_effnet", "5.0", e)["n_pos"])
+        share = lambda c: 100 * n(c, "hypopnea") / (n(c, "hypopnea") + n(c, "apnea (OA, MA)"))
+        out.append(dict(
+            id="E30",
+            date=mdate(et_path),
+            question="Do the strictest-test results differ between obstructive apneas and hypopneas?",
+            what=("The strictest test split by the type of the positive's event, apneas (obstructive and mixed) against "
+                  "hypopneas, with the same consolidated negatives, at onset and 5 s before (analysis/event_type.py). "
+                  "Chin EfficientNet (v3 and v3h5 predictions) and the E22 small models (cohorts2, seed-averaged); a "
+                  "positive's type is that of the scored event starting at its window end plus the gap."),
+            evaluation="Within-stage AUC, person bootstrap B=1000, per type.",
+            result=(f"Strictest 5 s before onset, hypopneas / apneas. " + " ".join(
+                f"{V[c]} ({n(c, 'hypopnea'):,} / {n(c, 'apnea (OA, MA)'):,} positives, chin EfficientNet): {res(c)}."
+                for c in V)),
+            why=(f"Hypopneas are {share('shhs1'):.0f}-{share('shhs2'):.0f}% of the strictest-test positives, so every "
+                 "strictest result is in effect a hypopnea result. Apneas are too few for a firm comparison (wide "
+                 "intervals that overlap the hypopnea ones), and no difference repeats on both visits. Oxygen keeps its "
+                 "5-s signal for apneas on SHHS1, which are scored without an oxygen criterion, so that signal is not "
+                 "only the 4% desaturation rule SHHS uses to score hypopneas."),
+            status="current. Robustness check for E14-E29.",
+            source="analysis/event_type.py; pipeline_outputs/event_type/event_type_auc.csv",
+        ))
+
+    pk_path = OUT / "vetter2" / "airflow_picks.csv"
+    if pk_path.exists():
+        pk = load(pk_path)
+        s1 = [r for r in pk if r["cohort"] == "shhs1"]
+        cnt = lambda f: sum(1 for r in s1 if f(r))
+        switched = cnt(lambda r: r["first_run_pick"] == "AIRFLOW" and r["fixed_pick"] != "AIRFLOW")
+        only = [r for r in s1 if r["fixed_pick"] == "AIRFLOW"]
+        only_dead = sum(1 for r in only if r["airflow_header_pm1_no_unit"] == "True")
+        gained = cnt(lambda r: r["first_run_pick"] == "" and r["fixed_pick"] != "")
+        ac = [r for r in load(OUT / "vetter" / "airflow_check.csv") if r["cohort"] == "shhs1"]
+        dead = [r for r in ac if r["label"] == "AIRFLOW" and r["picked"] == "True"
+                and any(a in r["labels"].lower() for a in ("new air", "newair", "new a/f", "aux"))]
+        b2 = med(r["breath_frac"] for r in load(OUT / "vetter" / "airflow_check.csv") if r["cohort"] == "shhs2")
+        alt = {}
+        for r in ac:
+            if r["label"] == "AIRFLOW" and r["channel"] != "AIRFLOW":
+                alt.setdefault(r["channel"], []).append(r)
+        alt_b = [med(x["breath_frac"] for x in v) for v in alt.values()]
+        alt_t = [med(x["thor_corr"] for x in v) for v in alt.values()]
+        ide = load(OUT / "vetter2" / "airflow_identify.csv")
+        idm = lambda unc, k: med(r[k] for r in ide if (r["channel"] == "unconnected AIRFLOW") == unc)
+        pm = load(OUT / "vetter2" / "airflow_permute.csv")
+        pmv = lambda a, nights, h: float(pick(pm, model="resp", airflow=a, nights=nights, horizon_sec=h, slice=S)["auc"])
+        UN, WK = "nights with the unconnected input", "nights with working airflow only"
+        sens = load(OUT / "vetter2" / "airflow_only_sensitivity.csv")
+        shift = max(abs(float(a["auc"]) - float(b["auc"])) for a in sens for b in sens
+                    if a["experiment"] == b["experiment"] and a["model"] == b["model"] and a["lag_sec"] == b["lag_sec"]
+                    and a["test_set"] != b["test_set"])
+        e22o = load(OUT / "modality_ablation" / "cohorts" / "cohort_metrics.csv")
+        e22n = load(OUT / "modality_ablation" / "cohorts2" / "cohort_metrics.csv")
+        r22 = lambda t, cfg, h: float(pick(t, cohort="shhs1", config=cfg, slice=S, horizon_sec=h, train_h="0.0")["auc"])
+        v1, v2 = load(OUT / "vetter" / "vetter_metrics.csv"), load(OUT / "vetter2" / "vetter_metrics.csv")
+        r27 = lambda t: float(pick(t, cohort="shhs1", run="paper_lag15_gap_airflow", test_lag="15.0", comparison=S)["auc"])
+        out.append(dict(
+            id="E31",
+            date=mdate(pk_path, OUT / "vetter2" / "airflow_permute.csv"),
+            question="Is the SHHS1 channel labelled AIRFLOW airflow, and what did reading it do to E22 and E27?",
+            what=("Every SHHS1/SHHS2 header scanned for airflow labels (analysis/airflow_check.py --phase picks); the "
+                  "channels measured for breathing-band power and correlation with thorax (E27 check sample, and every "
+                  "night whose only airflow label is AIRFLOW); the unconnected input compared on the same nights with "
+                  "ECG, heart rate, chin EMG, SOUND, POSITION and the working airflow channel (--phase identify); the "
+                  "first-run E22 models re-scored with that input shuffled across windows (--phase permute); E22 and "
+                  "E27 SHHS1 re-scored without the test nights that only have that input (--phase only)."),
+            evaluation="Medians over nights; strictest-test AUC as in E22 and E27.",
+            result=(f"SHHS1: {switched:,} nights carry AIRFLOW next to a second airflow channel (NEW AIR, AUX and variants) "
+                    f"and the first runs read AIRFLOW; {len(only)} have only AIRFLOW ({only_dead} of them with a +1 to -1 "
+                    f"header range and no unit); {gained} had no channel the first order found. On the checked nights the "
+                    f"AIRFLOW channel has breathing-band power {med(r['breath_frac'] for r in dead):.2f} and thorax "
+                    f"correlation {med(r['thor_corr'] for r in dead):.2f}, against {min(alt_b):.2f}-{max(alt_b):.2f} and "
+                    f"{min(alt_t):.2f}-{max(alt_t):.2f} for the second channel. Against the working channel on "
+                    f"{len({r['record'] for r in ide})} nights: distinct values {idm(True, 'levels'):.0f} vs "
+                    f"{idm(False, 'levels'):.0f}; breathing-band coherence with airflow {idm(True, 'breath_coh'):.3f} "
+                    f"(working channel with thorax {idm(False, 'breath_coh'):.3f}); ECG coherence {idm(True, 'ecg_coh'):.3f} "
+                    f"vs {idm(False, 'ecg_coh'):.3f}; chin-EMG correlation {idm(True, 'emg_corr'):.3f} vs "
+                    f"{idm(False, 'emg_corr'):.3f}; SOUND {idm(True, 'sound_corr'):.3f} vs {idm(False, 'sound_corr'):.3f}; "
+                    f"power around position changes x{idm(True, 'pos_change'):.2f} vs x{idm(False, 'pos_change'):.2f}. "
+                    f"First-run E22 breathing model, strictest on its nights, as recorded -> input shuffled: onset "
+                    f"{pmv('as recorded', UN, '0.0'):.3f} -> {pmv('shuffled', UN, '0.0'):.3f}, 5 s before "
+                    f"{pmv('as recorded', UN, '5.0'):.3f} -> {pmv('shuffled', UN, '5.0'):.3f} (other nights "
+                    f"{pmv('as recorded', WK, '5.0'):.3f} -> {pmv('shuffled', WK, '5.0'):.3f}). Fixed channel order: E22 "
+                    f"SHHS1 breathing 5 s before {r22(e22o, 'resp', '5.0'):.3f} -> {r22(e22n, 'resp', '5.0'):.3f}, E27 "
+                    f"airflow alone {r27(v1):.3f} -> {r27(v2):.3f}; leaving out the test nights with only the unconnected "
+                    f"input moves no E22 or E27 strictest AUC by more than {shift:.3f}. SHHS2 has only AIRFLOW, a working "
+                    f"channel (median breathing-band power {b2:.2f} on the checked nights)."),
+            why=("On most SHHS1 nights the channel labelled AIRFLOW is an unconnected input: a near-constant trace with a "
+                 "few dozen digital levels that follows neither breathing, heart, chin muscle, sound nor body position. "
+                 "It still carries some pre-event information (shuffling it lowers the first-run breathing model on its "
+                 "nights), which made breathing look better on SHHS1 in the first E22 run and airflow alone worse in "
+                 "the first E27 run. Its source is not identified. Every reported number now reads the working channel; "
+                 "the few nights without one do not move the results."),
+            status="current. Data note for anyone using SHHS1 airflow; E22, E23, E27, E28 use the fixed order.",
+            source=("analysis/airflow_check.py; pipeline_outputs/vetter2/airflow_picks.csv; "
+                    "pipeline_outputs/vetter/airflow_check.csv; pipeline_outputs/vetter2/airflow_identify.csv; "
+                    "pipeline_outputs/vetter2/airflow_permute.csv; pipeline_outputs/vetter2/airflow_only_nights.csv; "
+                    "pipeline_outputs/vetter2/airflow_only_sensitivity.csv"),
+        ))
+    return out
 
 
 def extra_entries() -> list[dict]:
@@ -1372,6 +1546,7 @@ def main() -> None:
         f"7. {gap_learned()}",
         *([f"8. {source_learned()}"] if (OUT / "signal_source" / "conditioned_auc.csv").exists() else []),
         *([f"9. {vetter_learned()}"] if (OUT / "vetter2" / "vetter_metrics.csv").exists() else []),
+        *([f"10. {check_learned()}"] if (OUT / "event_chance" / "event_chance.csv").exists() else []),
         "",
     ]
     md_path = dest / "experiment_table.md"

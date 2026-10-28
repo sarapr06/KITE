@@ -25,6 +25,8 @@ If an earlier copy of this file was already used for slides, these are the updat
 5. **Slide 10 of the last deck** ("Adding other signals") had wrong visit-1 numbers: breathing 5 s before 0.59 → 0.55,
    at onset 0.68 → 0.65; all signals 5 s before 0.68 → 0.65. Nothing else in the last deck changed.
 6. Suggested slides 2, 10 and 11 below are updated.
+7. **New: section 7**, the checks for the paper (E29 whole-night alarms for every model, E30 apneas vs hypopneas, E31
+   the airflow channel closed out) and six paper figures.
 
 All paths below are relative to `/Volumes/MAK Drive/kite`. Scores are AUC: 0.50 is chance, 1.00 is perfect.
 "Strictest test" means sleep only, same sleep stage, quiet (consolidated) sleep, and no event in the previous
@@ -219,9 +221,80 @@ stride and false-alarm rate), `stride_chance_v3w10.csv` (model vs chance), `stri
 `analysis/modality_cohort.py`, `scinet/e22_shhs1_job.sh`, results in `pipeline_outputs/modality_ablation/cohorts2/`
 (`cohort_metrics.csv`, `cohort_paired.csv`, `early_paired.csv`); the first run stays in `cohorts/`.
 
-## 7. Next
+## 7. Checks for the paper (E29–E31)
 
-- **Open:** what the unconnected visit-1 "AIRFLOW" input picks up, and why it carries pre-event information.
+### E29: does any model warn of isolated events over a whole night?
+
+E28's whole-night alarm test (blind alarms at the same rate as the chance level), now for every model: the chin
+EfficientNet, the small chin, breathing, oxygen, EEG and all-signal models, and the respiratory model. Model minus
+blind alarms with a 95% night bootstrap, at 10 false alarms per hour:
+
+| Model | All events, visit 1 | Visit 2 | Isolated events, visit 1 | Visit 2 |
+|---|---|---|---|---|
+| Respiratory model (E27) | +0.139 | +0.160 | **−0.062** | **−0.025** |
+| Chin EfficientNet | +0.023 | +0.033 | +0.003 (ns) | +0.012 |
+| Chin, small model | +0.025 | +0.050 | +0.016 | +0.029 |
+| Breathing | +0.038 | +0.039 | **−0.022** | +0.001 (ns) |
+| Oxygen | +0.118 | +0.086 | **−0.074** | **−0.028** |
+| EEG | **−0.056** | **−0.045** | **−0.061** | **−0.041** |
+| All signals | −0.003 (ns) | +0.020 | **−0.042** | **−0.011** |
+
+- **No model gives a useful warning of an isolated event.** The best is the small chin model, 3 points above blind
+  alarms (16% caught vs 13%), most likely its arousal signal: an alarm on an arousal sometimes precedes the next event.
+- **Oxygen and breathing beat chance overall only by firing in event-dense stretches**, and are below chance on isolated
+  events, like the respiratory model in E28.
+- **EEG, the best single signal in the window test (0.61–0.63), is below chance even overall.** Its quiet-sleep signal
+  does not turn into well-timed alarms over a whole night.
+
+**Files:** `analysis/event_chance.py`, `scinet/e29_job.sh`; `pipeline_outputs/event_chance/event_chance.csv` (and
+`event_chance_nights.csv`, score tracks per model).
+
+### E30: apneas against hypopneas
+
+- Hypopneas are 97–98% of the strictest-test positives (visit 1: 4,851 vs 118 apneas; visit 2: 2,226 vs 51), so every
+  strictest result is in effect a hypopnea result.
+- Apneas are too few for a firm comparison, and no difference repeats on both visits (e.g. chin EfficientNet 5 s before:
+  apneas 0.594 vs hypopneas 0.550 on visit 1, 0.537 vs 0.529 on visit 2; intervals overlap).
+- Oxygen keeps its 5-s signal for apneas on visit 1 (0.646 vs 0.627), which are scored without an oxygen criterion, so
+  that signal is not only SHHS's 4% desaturation rule for hypopneas.
+
+**Files:** `analysis/event_type.py`; `pipeline_outputs/event_type/event_type_auc.csv`.
+
+### E31: the visit-1 "AIRFLOW" channel, closed out
+
+- **3,673 visit-1 nights** carry "AIRFLOW" next to a working second airflow channel; **179** have only "AIRFLOW", and
+  **92** of those have only the unconnected input (header range +1 to −1, no unit). Visit 2's "AIRFLOW" works.
+- Leaving the 92 nights out (11 test nights) moves no E22 or E27 result by more than **0.001**.
+- **What is it?** Against the working channel on 35 nights: 68 distinct values vs 251; no breathing (coherence with
+  airflow 0.002), no heart (ECG coherence 0.002), no chin muscle, sound or body position. It looks like an unconnected
+  input.
+- **But it carries some pre-event information.** Shuffling it across windows lowers the first-run breathing model on
+  its nights (strictest at onset 0.697 → 0.639; 5 s before 0.607 → 0.577) and not on the other nights. The source is
+  not identified. Every reported number now reads the working channel.
+
+**Files:** `analysis/airflow_check.py` (phases `picks`, `only`, `identify`, `permute`); in `pipeline_outputs/vetter2/`:
+`airflow_picks.csv`, `airflow_only_nights.csv`, `airflow_only_sensitivity.csv`, `airflow_identify.csv`,
+`airflow_permute.csv`.
+
+### Paper figures (new)
+
+In `pipeline_outputs/paper_analysis/figures/paper/` (PDF and PNG; `python -m analysis.fig_paper`):
+
+| Figure | Shows |
+|---|---|
+| `fig_signals_onset_vs_5s` | E22: each signal at onset and 5 s before, both visits |
+| `fig_retrain_networks` | E25: each chin network, original vs trained 5 s early, both visits |
+| `fig_vetter_lag` | E27: strictest AUC against how far before the event (0–150 s) |
+| `fig_stride` | E28: events caught and run time against stride |
+| `fig_event_chance` | E29: model minus blind alarms, all and isolated events |
+| `fig_event_type` | E30: apneas vs hypopneas, 5 s before |
+
+Earlier figures (horizon sweep, stage control, per-patient heterogeneity) are in
+`pipeline_outputs/paper_analysis/figures/results/` and `cross_patient/`.
+
+## 8. Next
+
+- Nothing outstanding for this paper's analyses. Open but not needed: what the unconnected visit-1 input picks up.
 
 ---
 
@@ -242,10 +315,11 @@ stride and false-alarm rate), `stride_chance_v3w10.csv` (model vs chance), `stri
    breathing and chin models. Message: "1-s stride; run time is not the limit."
 9. **E28 chance:** model vs chance bars, all events vs isolated. Message: "beats chance overall, below chance on
    isolated events."
-10. **Data check:** the visit-1 airflow channel (0.12 vs 0.9 breathing power), what it changed in E27 (airflow alone
+10. **Whole-night alarms (E29):** `fig_event_chance`. Message: "no model warns of an isolated event; EEG is below
+    chance even overall."
+11. **Data check:** the visit-1 airflow channel (0.12 vs 0.9 breathing power), what it changed in E27 (airflow alone
     0.53 → 0.58) and in E22 (breathing 5 s before 0.59 → 0.55, now equal to visit 2). Message: "a mislabelled channel;
     fixed; conclusions hold."
-11. **Next steps:** what the unconnected channel picks up; EEG and oxygen (with breathing) as the route to a real
-    warning, tested on windows that end before the event.
+12. **Next steps:** writing the paper; beyond it, a model built for the warning, tested with E29's whole-night test.
 
-No figures exist yet for E25–E28. Slides 7, 8 and 9 need charts, which can be made from the CSVs above.
+Charts for slides 2, 6–10 are in `pipeline_outputs/paper_analysis/figures/paper/` (section 7).

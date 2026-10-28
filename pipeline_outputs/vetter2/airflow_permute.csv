@@ -1,0 +1,33 @@
+model,airflow,nights,horizon_sec,slice,auc,lo,hi,n_pos
+resp,as recorded,nights with the unconnected input,0.0,all windows (plain ROC-AUC),0.7196876721539435,0.7087087109046628,0.7298054854387066,20151
+resp,as recorded,nights with the unconnected input,0.0,"strictest: consolidated, no event in previous 120 s",0.6969659931153024,0.6802999816121065,0.7122395233784947,3195
+resp,as recorded,nights with the unconnected input,5.0,all windows (plain ROC-AUC),0.6320610288890806,0.6220372426830951,0.6425476652790576,17065
+resp,as recorded,nights with the unconnected input,5.0,"strictest: consolidated, no event in previous 120 s",0.6074141446145938,0.5908316231049736,0.6243004361643255,3163
+resp,as recorded,nights with working airflow only,0.0,all windows (plain ROC-AUC),0.6768905320324383,0.6656079946672996,0.6883652530145575,11205
+resp,as recorded,nights with working airflow only,0.0,"strictest: consolidated, no event in previous 120 s",0.6397870987254919,0.6218065359212579,0.6553967229657637,1835
+resp,as recorded,nights with working airflow only,5.0,all windows (plain ROC-AUC),0.5867935648407946,0.5755714621143722,0.598736547491335,9683
+resp,as recorded,nights with working airflow only,5.0,"strictest: consolidated, no event in previous 120 s",0.558666249573848,0.5371621148198045,0.578742917098181,1805
+resp,shuffled,nights with the unconnected input,0.0,all windows (plain ROC-AUC),0.6665690118214005,0.6575537968113206,0.6753855681748743,20151
+resp,shuffled,nights with the unconnected input,0.0,"strictest: consolidated, no event in previous 120 s",0.6393154227048389,0.6249395867046398,0.6526962139919517,3195
+resp,shuffled,nights with the unconnected input,5.0,all windows (plain ROC-AUC),0.6073444032567302,0.5989454401557205,0.61608765463771,17065
+resp,shuffled,nights with the unconnected input,5.0,"strictest: consolidated, no event in previous 120 s",0.5773980509631212,0.5619631030423998,0.592579060076133,3163
+resp,shuffled,nights with working airflow only,0.0,all windows (plain ROC-AUC),0.6768905320324383,0.6656079946672996,0.6883652530145575,11205
+resp,shuffled,nights with working airflow only,0.0,"strictest: consolidated, no event in previous 120 s",0.6397870987254919,0.6218065359212579,0.6553967229657637,1835
+resp,shuffled,nights with working airflow only,5.0,all windows (plain ROC-AUC),0.5867935648407946,0.5755714621143722,0.598736547491335,9683
+resp,shuffled,nights with working airflow only,5.0,"strictest: consolidated, no event in previous 120 s",0.558666249573848,0.5371621148198045,0.578742917098181,1805
+all,as recorded,nights with the unconnected input,0.0,all windows (plain ROC-AUC),0.7820875667948712,0.7725031267413943,0.79144082024285,20151
+all,as recorded,nights with the unconnected input,0.0,"strictest: consolidated, no event in previous 120 s",0.755378687390455,0.7415140727173902,0.7688564778961603,3195
+all,as recorded,nights with the unconnected input,5.0,all windows (plain ROC-AUC),0.7212745325677161,0.711568897661364,0.7312139202615113,17065
+all,as recorded,nights with the unconnected input,5.0,"strictest: consolidated, no event in previous 120 s",0.6933581052849458,0.6785387556741627,0.7084924337852779,3163
+all,as recorded,nights with working airflow only,0.0,all windows (plain ROC-AUC),0.7537031242626314,0.7415121347811243,0.7645207868842924,11205
+all,as recorded,nights with working airflow only,0.0,"strictest: consolidated, no event in previous 120 s",0.7123153296878418,0.6952464209421108,0.730897608882742,1835
+all,as recorded,nights with working airflow only,5.0,all windows (plain ROC-AUC),0.6908061451631166,0.6781919738900043,0.7027247467158251,9683
+all,as recorded,nights with working airflow only,5.0,"strictest: consolidated, no event in previous 120 s",0.6559039710342349,0.6360983840359158,0.6749503454450743,1805
+all,shuffled,nights with the unconnected input,0.0,all windows (plain ROC-AUC),0.7520650863559403,0.7428583554740164,0.7611154077714719,20151
+all,shuffled,nights with the unconnected input,0.0,"strictest: consolidated, no event in previous 120 s",0.7191429755146783,0.704352628745019,0.7328553660797629,3195
+all,shuffled,nights with the unconnected input,5.0,all windows (plain ROC-AUC),0.7067874610854471,0.6976119800871013,0.7161417838271728,17065
+all,shuffled,nights with the unconnected input,5.0,"strictest: consolidated, no event in previous 120 s",0.6770706431414607,0.6627002859928538,0.6923217602726197,3163
+all,shuffled,nights with working airflow only,0.0,all windows (plain ROC-AUC),0.7537031242626314,0.7415121347811243,0.7645207868842924,11205
+all,shuffled,nights with working airflow only,0.0,"strictest: consolidated, no event in previous 120 s",0.7123153296878418,0.6952464209421108,0.730897608882742,1835
+all,shuffled,nights with working airflow only,5.0,all windows (plain ROC-AUC),0.6908061451631166,0.6781919738900043,0.7027247467158251,9683
+all,shuffled,nights with working airflow only,5.0,"strictest: consolidated, no event in previous 120 s",0.6559039710342349,0.6360983840359158,0.6749503454450743,1805
