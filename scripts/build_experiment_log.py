@@ -463,6 +463,8 @@ def vetter_entries() -> list[dict]:
     if not ev_path.exists():
         return [e27]
     ev = load(ev_path)
+    ch_path = OUT / "stride" / "stride_chance_v3w10.csv"
+    ch = load(ch_path) if ch_path.exists() else []
     tm = [r for r in load(OUT / "stride" / "stride_timing_v3w10_shhs2.csv") if r["threads"] == "1"]
     e = lambda c, st, fa=10: pick(ev, cohort=c, stride_sec=str(float(st)), fa_target_per_h=str(float(fa)))
     cost = lambda st: sum(float(r["sec_per_hour"]) for r in tm if float(r["stride_sec"]) == st) / \
@@ -475,7 +477,17 @@ def vetter_entries() -> list[dict]:
                 f"false alarms/h by stride {sens}; isolated events {float(e(c, 0.1)['sensitivity_isolated']):.3f} at "
                 f"0.1 s, {float(e(c, 10)['sensitivity_isolated']):.3f} at 10 s; at 2 false alarms/h "
                 f"{float(e(c, 0.1, 2)['sensitivity']):.3f} at 0.1 s and {float(e(c, 10, 2)['sensitivity']):.3f} at 10 s; "
-                f"median lead {float(e(c, 1)['median_lead_sec']):.0f} s")
+                f"median lead {float(e(c, 1)['median_lead_sec']):.0f} s" + (f"; {chance28(c)}" if ch else ""))
+
+    def chance28(c):
+        g = lambda st, k: pick(ch, cohort=c, stride_sec=str(float(st)), fa_target_per_h="10.0")[k]
+        x = lambda st, k, lo, hi: f"{float(g(st, k)):.3f} [{float(g(st, lo)):.3f}-{float(g(st, hi)):.3f}]"
+        lift = ", ".join(f"{st:g} s {float(g(st, 'sensitivity')) - float(g(st, 'chance_sensitivity')):+.3f}"
+                         for st in (0.1, 1, 10))
+        return (f"chance (shifted tracks, 10 false alarms/h, 1 s): all events "
+                f"{x(1, 'chance_sensitivity', 'chance_lo', 'chance_hi')} against {float(g(1, 'sensitivity')):.3f}, "
+                f"isolated {x(1, 'chance_sensitivity_isolated', 'chance_isolated_lo', 'chance_isolated_hi')} against "
+                f"{float(g(1, 'sensitivity_isolated')):.3f}; model minus chance by stride {lift}")
 
     e28 = dict(
         id="E28",
@@ -485,24 +497,28 @@ def vetter_entries() -> list[dict]:
             "The E27 respiratory model on 10-s v3 windows (three seeds averaged) scored over whole nights every 0.1 s on "
             "every test night and 150 validation nights per visit, then read at strides of 0.1, 0.25, 0.5, 1, 2, 5 and 10 s "
             "(analysis/stride_sweep.py). An alarm is an upward threshold crossing with a 30-s refractory period; an event "
-            "counts as caught by an alarm in the 60 s before its onset. Run time measured on 3 whole nights, 1 and 4 CPU "
-            "threads."
+            "counts as caught by an alarm in the 60 s before its onset. Chance level: each test night's score track "
+            "shifted circularly against its own events (at least 10 min, 20 random shifts), so the alarms keep their "
+            "number and clustering but not their timing. Run time measured on 3 whole nights, 1 and 4 CPU threads."
         ),
         evaluation=("Threshold set on the validation nights for 2, 5 and 10 false alarms per hour, applied to the test "
-                    "nights; sensitivity for all and for isolated events (none in the previous 120 s), median lead time."),
+                    "nights; sensitivity for all and for isolated events (none in the previous 120 s), median lead time; "
+                    "the same thresholds on the shifted tracks (mean and 2.5-97.5% range over shifts)."),
         result=("; ".join(res28(c) for c in V) + f". Compute on 1 thread, 3 models: {cost(0.1):.2f} s per hour of "
                 f"recording at 0.1 s, {cost(1):.2f} s at 1 s, {cost(10):.3f} s at 10 s; one window {lat:.1f} ms."),
         why=(
             "Consecutive windows at sub-second strides share almost all their samples, so the score barely changes "
             "between them and the same alarms fire: sensitivity is flat from 0.1 s to 2 s and only 1-2.5 points lower at "
             "10 s. Cost grows with the number of windows, ten-fold per ten-fold finer stride. A 1-s stride keeps the 0.1-s "
-            "detection at a tenth of the cost; for this small model even 0.1 s is cheap. Sensitivity itself is low, and "
-            "lower still for isolated events. Events are frequent, so some alarms land before an event by chance; no "
-            "random-alarm baseline yet."
+            "detection at a tenth of the cost; for this small model even 0.1 s is cheap. Events are frequent, so blind "
+            "alarms at the same rate already catch about a quarter to a third of them. The model adds 0.13-0.16 on top "
+            "of that for events overall (the lift too is flat down to 2 s), but on isolated events it is below chance: "
+            "its alarms bunch up in event-dense stretches of the night and come less often than blind ones before an "
+            "event that follows a quiet stretch. It knows when events cluster, not when the next one is coming."
         ),
         status="current. Respiratory model only; the chin EfficientNet costs far more per window and is not yet timed.",
         source=("analysis/stride_sweep.py; pipeline_outputs/stride/stride_events_v3w10.csv; "
-                "pipeline_outputs/stride/stride_timing_v3w10_shhs2.csv"),
+                "pipeline_outputs/stride/stride_chance_v3w10.csv; pipeline_outputs/stride/stride_timing_v3w10_shhs2.csv"),
     )
     return [e27, e28]
 
@@ -526,6 +542,16 @@ def vetter_learned() -> str:
         out += (f" Moving the window every 1 s instead of every 0.1 s gives the same alarms (sensitivity at 10 false "
                 f"alarms/h {s('shhs1', 0.1):.3f} vs {s('shhs1', 1):.3f}, {s('shhs2', 0.1):.3f} vs {s('shhs2', 1):.3f}) at a "
                 f"tenth of the compute (E28).")
+    ch_path = OUT / "stride" / "stride_chance_v3w10.csv"
+    if ch_path.exists():
+        ch = load(ch_path)
+        g = lambda c, k: float(pick(ch, cohort=c, stride_sec="1.0", fa_target_per_h="10.0")[k])
+        out += (f" Against blind alarms at the same rate it gains on events overall ({g('shhs1', 'sensitivity'):.3f} vs "
+                f"{g('shhs1', 'chance_sensitivity'):.3f}, {g('shhs2', 'sensitivity'):.3f} vs "
+                f"{g('shhs2', 'chance_sensitivity'):.3f}) but is below chance on isolated ones "
+                f"({g('shhs1', 'sensitivity_isolated'):.3f} vs {g('shhs1', 'chance_sensitivity_isolated'):.3f}, "
+                f"{g('shhs2', 'sensitivity_isolated'):.3f} vs {g('shhs2', 'chance_sensitivity_isolated'):.3f}): it finds "
+                f"event-dense stretches, not the next event.")
     return out
 
 

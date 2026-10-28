@@ -61,8 +61,23 @@ and 10 false alarms per hour.
 2. **Cost scales with the number of windows**, ten times per ten-fold finer stride. A 1-s stride gives the 0.1-s
    result at a tenth of the cost. For this small model even 0.1 s is cheap: about 6 s of compute per hour of sleep, and
    2.7 ms per window, far within real time.
-3. **Sensitivity itself is low:** 40-47% at 10 false alarms per hour, and 16-19% for isolated events. Events are
-   frequent in SHHS, so some alarms land before an event by chance. A random-alarm baseline is still to do.
+3. **Sensitivity itself is low:** 40-47% at 10 false alarms per hour, and 16-19% for isolated events.
+
+**How much of that is luck.** Events are frequent in SHHS (about 170 per night), so an alarm fired blindly often lands
+in the minute before one. To measure this, we shifted each night's score track in time against its own events (at
+least 10 minutes, 20 random shifts). The alarms keep their number, spacing and bunching, but lose their timing. Same
+thresholds, 1-s stride, 10 false alarms per hour:
+
+| | SHHS1 model | SHHS1 chance | SHHS2 model | SHHS2 chance |
+|---|---|---|---|---|
+| all events caught | 0.471 | 0.337 | 0.398 | 0.239 |
+| isolated events caught | 0.197 | 0.261 | 0.154 | 0.179 |
+
+4. **On events overall the model beats chance by 0.13-0.16.** That gain is also flat from 0.1 s to 2 s and slightly
+   smaller at 10 s, so the stride conclusion holds.
+5. **On isolated events it is below chance.** Its alarms bunch up in stretches of the night full of events, so it fires
+   less often than blind alarms before an event that follows a quiet stretch. It recognises when events cluster, not
+   when the next one is coming. This fits E27, where it still separates 60-150 s before an event.
 
 **Open items.** Time the chin EfficientNet the same way (it is much heavier per window, so stride matters more there).
-Add a random-alarm baseline for E28. Find out why airflow is weaker on SHHS1.
+Find out why airflow is weaker on SHHS1.

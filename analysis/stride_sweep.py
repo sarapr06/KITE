@@ -14,6 +14,11 @@ threshold giving a target false-alarm rate (per hour of sleep) on validation nig
 nights. Events are also reported for the "isolated" subset (no event in the 120 s before onset), where the
 previous event cannot give the warning away.
 
+Chance (--phase chance): events are frequent, so an alarm can land in the WARN s before one by luck. Each test
+night's score track is shifted circularly against its own events by a random offset (at least 10 min where the
+night allows), CHANCE_SHIFTS times, and scored with the same thresholds. The alarms keep their number, spacing
+and clustering but no longer know when the events are; sensitivity of the shifted tracks is the chance level.
+
 Runtime (--phase timing): for each stride, preprocessing and model time per night on one CPU thread and on a
 whole node, measured on a few nights, plus the per-window latency a real-time monitor would need to stay
 below the stride.
@@ -23,10 +28,11 @@ our chin models) or paper_lag15 (their 30-s windows).
 
 Outputs
   pipeline_outputs/stride/<run>/<cohort>/scores/<record>.npz       0.1-s grid of scores
-  pipeline_outputs/stride/stride_events.csv, stride_timing.csv
+  pipeline_outputs/stride/stride_events.csv, stride_chance.csv, stride_timing.csv
 
     python -m analysis.stride_sweep --phase score --cohort shhs2 --run v3w10 --workers 48
     python -m analysis.stride_sweep --phase events
+    python -m analysis.stride_sweep --phase chance --workers 48
     python -m analysis.stride_sweep --phase timing --cohort shhs2 --run v3w10
 """
 from __future__ import annotations
@@ -36,6 +42,7 @@ import json
 import os
 import time
 import traceback
+import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import numpy as np
@@ -58,6 +65,7 @@ STRIDES = (0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
 WARN, REFRACTORY = 60.0, 30.0
 FA_TARGETS = (2.0, 5.0, 10.0)
 POS_KINDS = ("OA", "MA", "H")
+CHANCE_SHIFTS, MIN_SHIFT = 20, 600.0
 
 
 def split_of(cohort: str) -> dict:
@@ -278,6 +286,68 @@ def events(run: str) -> None:
     print(f"wrote {dest}", flush=True)
 
 
+def _chance_night(job):
+    """One test night: counts for every stride x threshold x circular shift of its score track."""
+    record, run, cohort, thr = job
+    z = np.load(OUT / run / cohort / "scores" / f"{record}.npz")
+    t, p = z["t_end"], z["prob"]
+    ons, iso, spans, sleep_h = night_events(record)
+    n = len(p)
+    lo = min(int(MIN_SHIFT / GRID), n // 4)
+    rng = np.random.default_rng(zlib.crc32(record.encode()))
+    offs = rng.integers(lo, n - lo, size=CHANCE_SHIFTS) if n - 2 * lo > 0 and lo > 0 else np.zeros(0, int)
+    out = []
+    for i, off in enumerate(offs):
+        ps = np.roll(p, off)
+        for (s, target), th in thr.items():
+            k = int(round(s / GRID))
+            c = night_counts(t[::k], ps[::k], th, ons, iso, spans)
+            out.append((s, target, i, c["alarms"], c["false"], int(c["warned"].sum()), int((c["warned"] & iso).sum())))
+    return record, len(ons), int(iso.sum()), sleep_h, len(offs), out
+
+
+def chance(run: str, workers: int) -> None:
+    ev = pd.read_csv(OUT / f"stride_events_{run}.csv")
+    rows = []
+    for cohort in ("shhs1", "shhs2"):
+        root = OUT / run / cohort / "scores"
+        e = ev[ev.cohort == cohort]
+        if not root.exists() or e.empty:
+            continue
+        thr = {(r.stride_sec, r.fa_target_per_h): r.threshold for r in e.itertuples()}
+        test = sorted(r for r in split_of(cohort)["test"] if (root / f"{r}.npz").exists())
+        acc, ev_n, iso_n, hours, skipped = {}, 0, 0, 0.0, 0
+        with ProcessPoolExecutor(workers) as ex:
+            for record, n_ev, n_iso, h, n_off, out in ex.map(_chance_night, [(r, run, cohort, thr) for r in test],
+                                                             chunksize=4):
+                if not n_off:  # too short to shift: left out of chance and its denominators
+                    skipped += 1
+                    continue
+                ev_n, iso_n, hours = ev_n + n_ev, iso_n + n_iso, hours + h
+                for s, target, i, a, f, w, wi in out:
+                    x = acc.setdefault((s, target, i), np.zeros(4))
+                    x += (a, f, w, wi)
+        for (s, target), g in pd.DataFrame(
+                [(s, tg, i, *x) for (s, tg, i), x in acc.items()],
+                columns=["s", "t", "i", "a", "f", "w", "wi"]).groupby(["s", "t"]):
+            sens, sens_iso = g.w / ev_n, g.wi / iso_n
+            real = e[(e.stride_sec == s) & (e.fa_target_per_h == target)].iloc[0]
+            rows.append({"cohort": cohort, "run": run, "stride_sec": s, "fa_target_per_h": target,
+                         "threshold": thr[(s, target)], "shifts": len(g), "nights": len(test) - skipped,
+                         "nights_too_short": skipped,
+                         "sensitivity": real.sensitivity, "chance_sensitivity": sens.mean(),
+                         "chance_lo": sens.quantile(0.025), "chance_hi": sens.quantile(0.975),
+                         "sensitivity_isolated": real.sensitivity_isolated,
+                         "chance_sensitivity_isolated": sens_iso.mean(),
+                         "chance_isolated_lo": sens_iso.quantile(0.025), "chance_isolated_hi": sens_iso.quantile(0.975),
+                         "test_fa_per_h": real.test_fa_per_h, "chance_fa_per_h": (g.f / hours).mean(),
+                         "test_alarms_per_h": real.test_alarms_per_h, "chance_alarms_per_h": (g.a / hours).mean()})
+        print(f"{cohort} {run} chance done ({len(test) - skipped} nights, {skipped} too short)", flush=True)
+    dest = OUT / f"stride_chance_{run}.csv"
+    pd.DataFrame(rows).to_csv(dest, index=False)
+    print(f"wrote {dest}", flush=True)
+
+
 # --- runtime -----------------------------------------------------------------
 
 def timing(cohort: str, run: str, nights: int) -> None:
@@ -332,7 +402,7 @@ def check(cohort: str, run: str, n: int = 2) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--phase", choices=["score", "events", "timing", "check"], required=True)
+    ap.add_argument("--phase", choices=["score", "events", "chance", "timing", "check"], required=True)
     ap.add_argument("--cohort", choices=["shhs1", "shhs2"])
     ap.add_argument("--run", default="v3w10")
     ap.add_argument("--workers", type=int, default=8)
@@ -344,6 +414,8 @@ def main() -> None:
         score(args.cohort, args.run, args.workers, args.limit, args.val_nights)
     elif args.phase == "events":
         events(args.run)
+    elif args.phase == "chance":
+        chance(args.run, args.workers)
     elif args.phase == "timing":
         timing(args.cohort, args.run, args.nights)
     else:
