@@ -27,8 +27,8 @@ Models: the E27 neural additive model (analysis.vetter_nam, seed-averaged), --ru
 our chin models) or paper_lag15 (their 30-s windows).
 
 Outputs
-  pipeline_outputs/stride/<run>/<cohort>/scores/<record>.npz       0.1-s grid of scores
-  pipeline_outputs/stride/stride_events.csv, stride_chance.csv, stride_timing.csv
+  pipeline_outputs/stride2/<run>/<cohort>/scores/<record>.npz       0.1-s grid of scores
+  pipeline_outputs/stride2/stride_events.csv, stride_chance.csv, stride_timing.csv
 
     python -m analysis.stride_sweep --phase score --cohort shhs2 --run v3w10 --workers 48
     python -m analysis.stride_sweep --phase events
@@ -58,7 +58,8 @@ from pipeline.io.edf import find_channel, read_channel_fast, read_edf_header
 
 # STRIDE_SMOKE=<split json>: code test with the smoke models of analysis.vetter_nam and a throwaway split
 SMOKE = os.environ.get("STRIDE_SMOKE")
-OUT = PROJECT_ROOT / "pipeline_outputs" / "stride" / ("smoke" if SMOKE else "")
+# stride2: scored with the vetter2 models (fixed SHHS1 airflow channel); pipeline_outputs/stride is the first run
+OUT = PROJECT_ROOT / "pipeline_outputs" / "stride2" / ("smoke" if SMOKE else "")
 MODELS = NAM_OUT / ("smoke" if SMOKE else "")
 GRID = 0.1
 STRIDES = (0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
@@ -387,6 +388,89 @@ def timing(cohort: str, run: str, nights: int) -> None:
     print(f"wrote {dest}", flush=True)
 
 
+def chin_inputs(emg: np.ndarray, fs: float, ends: np.ndarray, w: float, cfg):
+    """Chin EfficientNet input for every window ending at `ends`: signal_to_spectrogram, then the 64x64
+    3-channel image of SpectrogramDataset (batched; checked in --phase chin_timing)."""
+    import torch
+    import torch.nn.functional as F
+    from scipy.signal import stft
+
+    n = int(round(w * fs))
+    idx = np.round(ends * fs).astype(int)
+    x = np.lib.stride_tricks.sliding_window_view(emg, n)[idx - n]
+    nper = min(cfg.stft.nperseg, n)
+    _, _, z = stft(x, fs=fs, nperseg=nper, noverlap=min(cfg.stft.noverlap, nper - 1), nfft=cfg.stft.nfft,
+                   boundary=None, padded=False, axis=-1)
+    s = 20.0 * np.log10(np.abs(z) + 1e-10)
+    s = np.maximum(s, s.max((1, 2), keepdims=True) - cfg.stft.top_db)
+    lo, hi = s.min((1, 2), keepdims=True), s.max((1, 2), keepdims=True)
+    s = np.where(hi - lo < 1e-8, 0.0, (s - lo) / np.maximum(hi - lo, 1e-30)).astype(np.float32)
+    t = F.interpolate(torch.from_numpy(s).unsqueeze(1), size=tuple(cfg.image.image_size), mode="bilinear",
+                      align_corners=False)
+    return t.repeat(1, cfg.image.in_channels, 1, 1) if cfg.image.in_channels == 3 else t
+
+
+def chin_timing(cohort: str, nights: int, sample: int = 2000) -> None:
+    """Run time of the chin EfficientNet (E19-E25) per stride on the E28 timing nights. Its cost is linear in the
+    number of windows, so each stride is timed on `sample` evenly spaced windows and scaled to the night. The
+    weights are not loaded: run time does not depend on them."""
+    import dataclasses
+
+    import torch
+
+    from pipeline.io.edf import load_channels
+    from pipeline.models.torch_models import build_torch_model
+    from pipeline.representations.stft import signal_to_spectrogram
+
+    w = 10.0
+    cfg = config_for_run(w, cohort, design="v3")
+    cfg = dataclasses.replace(cfg, image=dataclasses.replace(cfg.image, pretrained=False))
+    net = build_torch_model("efficientnet", cfg).eval()
+    rows = []
+    recs = split_of(cohort)["test"][:nights]
+    for r in recs:
+        emg, fs = load_channels(cfg.paths.edf_dir / f"{r}.edf", ("emg",), cfg)["emg"]
+        _, ann = night(r)
+        ends_all = grid_ends({"emg": (emg, fs)}, ann, w, GRID)
+        # the batched input equals the per-window path the models were trained on
+        e = ends_all[:: max(1, len(ends_all) // 50)][:50]
+        n = int(round(w * fs))
+        ref = torch.stack([torch.nn.functional.interpolate(
+            torch.from_numpy(signal_to_spectrogram(emg[int(round(t * fs)) - n:int(round(t * fs))], fs, cfg))[None, None],
+            size=tuple(cfg.image.image_size), mode="bilinear", align_corners=False)[0].repeat(3, 1, 1) for t in e])
+        diff = float((chin_inputs(emg, fs, e, w, cfg) - ref).abs().max())
+        for threads in (1, 4):
+            torch.set_num_threads(threads)
+            for s in STRIDES:
+                ends = grid_ends({"emg": (emg, fs)}, ann, w, s)
+                sub = ends[np.linspace(0, len(ends) - 1, min(sample, len(ends))).astype(int)]
+                t0 = time.perf_counter()
+                x = chin_inputs(emg, fs, sub, w, cfg)
+                t1 = time.perf_counter()
+                with torch.no_grad():
+                    for b in range(0, len(x), 256):
+                        net(x[b:b + 256])
+                t2 = time.perf_counter()
+                single = []
+                with torch.no_grad():
+                    for t in sub[:100]:
+                        u0 = time.perf_counter()
+                        net(chin_inputs(emg, fs, np.array([t]), w, cfg))
+                        single.append(time.perf_counter() - u0)
+                k = len(ends) / len(sub)
+                hours = (ends[-1] - ends[0]) / 3600.0
+                rows.append({"cohort": cohort, "model": "chin EfficientNet-B0 (64x64 STFT)", "record": r,
+                             "threads": threads, "stride_sec": s, "windows": len(ends), "timed_windows": len(sub),
+                             "hours": hours, "prep_sec": k * (t1 - t0), "model_sec": k * (t2 - t1),
+                             "total_sec": k * (t2 - t0), "sec_per_hour": k * (t2 - t0) / hours,
+                             "latency_ms_one_window": 1000 * float(np.median(single)),
+                             "models_in_ensemble": 1, "max_input_diff": diff})
+                print(rows[-1], flush=True)
+    dest = OUT / f"stride_timing_chin_{cohort}.csv"
+    pd.DataFrame(rows).to_csv(dest, index=False)
+    print(f"wrote {dest}", flush=True)
+
+
 def check(cohort: str, run: str, n: int = 2) -> None:
     """The vectorised windows equal vetter_nam.preprocess on the same windows."""
     from analysis.vetter_nam import preprocess
@@ -402,7 +486,7 @@ def check(cohort: str, run: str, n: int = 2) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--phase", choices=["score", "events", "chance", "timing", "check"], required=True)
+    ap.add_argument("--phase", choices=["score", "events", "chance", "timing", "chin_timing", "check"], required=True)
     ap.add_argument("--cohort", choices=["shhs1", "shhs2"])
     ap.add_argument("--run", default="v3w10")
     ap.add_argument("--workers", type=int, default=8)
@@ -418,6 +502,8 @@ def main() -> None:
         chance(args.run, args.workers)
     elif args.phase == "timing":
         timing(args.cohort, args.run, args.nights)
+    elif args.phase == "chin_timing":
+        chin_timing(args.cohort, args.nights)
     else:
         check(args.cohort, args.run)
 

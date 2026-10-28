@@ -1,0 +1,201 @@
+# Since the last PI update (deck of Oct 26): what was done and where everything is
+
+The last deck (`pi_update_corrected.pptx`, 12 slides) went up to the arousal-matching check (E24) and the
+signal ablation (E22). New since then: **E25, E26, the move to SciNet, E27 and E28**, plus a visit-1 (SHHS1) data
+fix and the visit-1 retraining.
+
+> **Visit-1 airflow fixed, numbers below are final.** On about two-thirds of visit-1 nights the first E27 run took a
+> dead airflow channel (section 6). E27 and E28 were re-run with the right channel into `pipeline_outputs/vetter2`
+> and `stride2`; the first run stays in `vetter` and `stride`. Visit 2 came out identical, and on visit 1 only the
+> airflow-alone model changed much. **The same channel order is in the E22 signal ablation**
+> (`analysis/modality_ablation.py`), so its visit-1 airflow numbers in the last deck are suspect and need a re-run.
+
+All paths below are relative to `/Volumes/MAK Drive/kite`. Scores are AUC: 0.50 is chance, 1.00 is perfect.
+"Strictest test" means sleep only, same sleep stage, quiet (consolidated) sleep, and no event in the previous
+2 minutes. It is the number to put on slides. Full rows with confidence intervals are in
+`pipeline_outputs/experiment_log/experiment_table.md` (also `.xlsx` and `.csv`).
+
+---
+
+## 1. E25: does "train the chin network for the warning" hold up? (visit 2)
+
+**Question.** E23 re-trained one chin network (EfficientNet) on windows ending 5 s before the event. Does that hold
+for every network, for other gaps, and across repeated training runs?
+
+**Result (strictest test, 5 s before the event, original → re-trained):**
+
+| Model | Original | Re-trained 5 s early |
+|---|---|---|
+| EfficientNet | 0.530 | 0.551 |
+| MobileNet | 0.540 | 0.550 |
+| ResNet-50 | 0.533 | 0.550 |
+| VGG-16 | 0.527 | 0.545 |
+| DCNN | 0.533 | 0.550 |
+| Random forest | 0.539 | 0.541 |
+
+- Every CNN moves up by about +0.01 to +0.03, all in the same direction, but **none survives multiple-comparison
+  correction**. All end up at about 0.55.
+- Three training seeds: 0.536, 0.530, 0.542 (plain re-run) versus 0.551, 0.552, 0.542 (5 s early). The
+  seed-averaged difference is +0.012 [−0.003 to +0.027].
+- **Take-home:** at most a small learnable pre-onset signal in the chin, not a warning.
+
+**Files:** `analysis/retrain_cnn.py`, and in `pipeline_outputs/v3_retrain/` the files `retrain_paired.csv`,
+`retrain_seeds.csv` and `retrain_metrics.csv`.
+
+## 2. E26: where do the EEG and oxygen signals come from? (both visits)
+
+**Question.** EEG and SpO2 kept a quiet-sleep signal 5 s before onset (E22) while the chin did not. What is it,
+and are hidden (unscored) arousals behind it?
+
+**Result:**
+- **Unscored arousals do not explain it.** A sub-threshold EEG arousal index separates almost nothing (0.512 on
+  visit 1, 0.519 on visit 2). Holding it fixed leaves 98–100% of the EEG and chin margin.
+- **Part of the EEG signal is lighter sleep within the scored stage:** more beta (0.576, 0.562) and less delta.
+- **Part of the oxygen signal is SpO2 oscillation in the minute before:** SpO2 variability (0.561, 0.581), i.e.
+  unscored desaturation cycles.
+- Most of each signal is still not captured by these simple measurements. All of them together reach 0.590 and
+  0.609.
+
+**Files:** `analysis/signal_source.py`, and in `pipeline_outputs/signal_source/` the files `feature_auc.csv`,
+`conditioned_auc.csv` and `interpretable_auc.csv`.
+
+## 3. Moved to SciNet (Trillium)
+
+- Account `sarapr06`, allocation `def-azauft`. Code in `/project/def-azauft/sarapr06/kite`; job outputs on
+  `/scratch/sarapr06/kite_outputs` (scratch is not backed up, and results are copied back to the drive).
+- **All of SHHS downloaded from NSRR to Trillium:** 5,793 visit-1 nights and 2,651 visit-2 nights, 350 GB,
+  private folders. The PI OK'd SciNet storage.
+- One node has 192 cores. E27 (102 models, then evaluation and whole-night scoring) finished in 1 h 09 min.
+- Setup notes: `scinet/README.md`. Scripts: `scinet/*.sh`.
+
+## 4. E27: the Vetter et al. (2023) model, rebuilt on SHHS
+
+**Question.** Vetter et al. predicted neonatal apnea from bedside signals with AUC 0.80. If we rebuild their
+method and preprocessing exactly, how does it do on SHHS, and does it survive our fair tests?
+
+**What we did.**
+- Followed their published code, not just the paper: one small CNN per signal, scores added together (a "neural
+  additive model"), their preprocessing (5 Hz, per-window normalisation, value ranges), their training settings and
+  their windowing.
+- SHHS has 4 of their 6 signals: airflow, chest+abdomen effort, heart rate, SpO2.
+- Both visits, 3 training seeds, plus one-signal versions and our own fair windows.
+- Airflow taken from the working channel on visit 1 (section 6).
+
+**Result:**
+
+| AUC | Visit 1 | Visit 2 |
+|---|---|---|
+| Their setup, 15 s before, plain | 0.725 | **0.802** (matches their 0.80) |
+| Same, within sleep stage | 0.718 | 0.732 |
+| Same, strictest test | 0.660 | 0.693 |
+| Our fair 10-s windows, 5 s before, strictest | 0.597 | 0.600 |
+| Chin EMG, same test (E22) | 0.535 | 0.536 |
+
+- **Their headline reproduces on visit 2, but part of it is wake.** 44% of their "normal" windows are wake versus
+  15% of pre-event windows.
+- **Breathing effort (chest/abdomen) does most of the work.** It alone nearly matches all four signals (0.645 and
+  0.688 against 0.660 and 0.693). Airflow alone is weak on both visits (0.583, 0.577).
+- **It beats the chin, but much of its margin is the event already starting.** It drops 0.09–0.13 when the window
+  ends 5 s before the event instead of at it.
+- **Far from the event it still separates a little:** about 0.61–0.65 even 60–150 s before. It recognises
+  event-prone stretches of the night rather than the next event.
+
+**Files:** `analysis/vetter_nam.py`; results `pipeline_outputs/vetter2/vetter_metrics.csv` (all AUCs with CIs) and
+`vetter_windows.csv` (wake share, signal contributions); one folder per model under `pipeline_outputs/vetter2/<run>/`.
+The paper is `~/Downloads/2023.03.14.23287021v1.full (1).pdf`.
+
+## 5. E28: how often should the sliding window move? (runtime vs performance)
+
+**Question.** In a real monitor the 10-s window slides along the night. Does sliding it every 0.1 s catch more
+events than every 1 s or 10 s, and what does it cost?
+
+**What we did.**
+- Scored every test night (869 visit-1, 397 visit-2) every 0.1 s with the E27 model, then read off strides of 0.1
+  to 10 s.
+- An alarm fires when the score crosses a threshold. An event counts as caught if an alarm came in the minute
+  before it.
+- The threshold was set on separate nights for 2, 5 or 10 false alarms per hour.
+- **Chance level:** each night's score track shifted in time against its events. Same number of alarms, but blind
+  timing.
+
+**Result (10 false alarms per hour):**
+
+| Stride | Caught, visit 1 | Visit 2 | Compute per hour of sleep (1 CPU core) |
+|---|---|---|---|
+| 0.1 s | 0.484 | 0.400 | 6.0 s |
+| 1 s | 0.484 | 0.398 | 0.6 s |
+| 10 s | 0.452 | 0.385 | 0.06 s |
+
+| 1-s stride | Visit 1 model | Visit 1 chance | Visit 2 model | Visit 2 chance |
+|---|---|---|---|---|
+| All events caught | 0.484 | 0.345 | 0.398 | 0.239 |
+| Isolated events caught | 0.206 | 0.267 | 0.154 | 0.179 |
+
+- **Sliding faster than every 1–2 s gains nothing** and costs 10× per step finer. A 1-s stride is the sweet spot.
+  At 10 s it loses 1.5–3 points.
+- **Runtime is not a constraint.** For the breathing model even 0.1 s is about 6 s of compute per hour of sleep,
+  2.7 ms per window. The chin EfficientNet costs about six times that (table below) and is still far inside real time.
+- **Events are so frequent that blind alarms catch a quarter to a third of them.** The model adds 0.14–0.16 over
+  chance overall.
+- **But on isolated events (after a quiet stretch) it is *below* chance.** It knows when events cluster, not when
+  the next one is coming. This is the same conclusion as for the chin, now for breathing signals too.
+
+**Chin EfficientNet run time** (same nights, timed on Trillium; compute per hour of sleep):
+
+| Stride | Chin, 1 core | Chin, 4 cores | Breathing model, 1 core |
+|---|---|---|---|
+| 0.1 s | 38.5 s | 12.7 s | 6.0 s |
+| 1 s | 3.6 s | 1.2 s | 0.6 s |
+| 10 s | 0.36 s | 0.12 s | 0.06 s |
+
+One chin window takes 3.4 ms, against a 100-ms budget at a 0.1-s stride. A 1-s stride is enough for both models.
+
+**Files:** `analysis/stride_sweep.py`; in `pipeline_outputs/stride2/`, `stride_events_v3w10.csv` (sensitivity per
+stride and false-alarm rate), `stride_chance_v3w10.csv` (model vs chance), `stride_timing_v3w10_shhs2.csv` and
+`stride_timing_chin_shhs2.csv` (run time). Whole-night score tracks are in `pipeline_outputs/stride2/v3w10/<visit>/scores/`.
+
+## 6. Visit-1 airflow channel: a data problem, found and fixed
+
+**Question.** Airflow alone scored 0.53 on visit 1 against 0.58 on visit 2. Why?
+
+**Result.**
+- Most visit-1 nights carry two airflow channels: one labelled "AIRFLOW" and a second labelled "NEW AIR", "AUX" or a
+  variant. On those nights **the "AIRFLOW" channel is not airflow**: breathing-band power 0.12 against 0.86–0.96 for
+  the other channel, and correlation with chest effort 0.11 against 0.4–0.8.
+- Visit 2 has only "AIRFLOW", and it works.
+- With the second channel preferred, airflow alone on visit 1 goes from 0.533 to **0.583** (visit 2: 0.577). The
+  four-signal model moves by under 0.01, because effort carries it. 179 visit-1 nights have only "AIRFLOW" and still
+  use it.
+- **Knock-on:** the E22 signal ablation reads the channels in the same wrong order, so its visit-1 airflow result needs
+  a re-run.
+
+**Files:** `analysis/airflow_check.py`, `pipeline_outputs/vetter/airflow_check.csv` (per night and channel).
+
+## 7. Still running / next
+
+- **Visit-1 retraining (E25 repeated on SHHS1):** twelve training runs finished on Trillium, done by the other
+  session. Same picture as visit 2 (about +0.003, not significant); goes into the experiment log once copied to the drive.
+- **Re-run E22's visit-1 airflow** with the fixed channel order.
+
+---
+
+## Suggested slides (picking up after slide 12 of the last deck)
+
+1. **What's new:** E25, E26, SciNet, Vetter replication, stride. One line each.
+2. **E25:** the network table above. Message: "every network +0.01–0.03, none significant; chin stays at 0.55."
+3. **E26:** three bullets (no hidden arousals; EEG = lighter sleep; SpO2 = oscillation before).
+4. **SciNet:** full SHHS on the cluster; 102 models trained and evaluated in about an hour.
+5. **E27 setup:** their model in one picture (four signals → four small CNNs → added up), and what we kept from the
+   paper.
+6. **E27 result:** the 5-row table. Message: "0.80 reproduces, but strictest is 0.66–0.69; 5 s before it is 0.60,
+   still above chin (0.54)."
+7. **E27 lag:** strictest AUC against how far before the event (0 → 150 s), levelling off at about 0.62.
+   Message: "it finds event-prone stretches, not the next event."
+8. **E28 stride:** sensitivity against stride (flat to 2 s) next to compute against stride (10× per step), for the
+   breathing and chin models. Message: "1-s stride; run time is not the limit."
+9. **E28 chance:** model vs chance bars, all events vs isolated. Message: "beats chance overall, below chance on
+   isolated events."
+10. **Data check:** the visit-1 airflow channel (two numbers: 0.12 vs 0.9 breathing power; 0.53 → 0.58).
+11. **Next steps:** visit-1 retraining result, E22 re-run.
+
+No figures exist yet for E25–E28. Slides 7, 8 and 9 need charts, which can be made from the CSVs above.

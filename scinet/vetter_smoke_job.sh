@@ -21,10 +21,10 @@ for run in paper_lag15 v3w10; do
   python -u -m analysis.vetter_nam --phase train --cohort shhs2 --run $run --seeds 0 --split-file $SPLIT --limit 150
 done
 python -u -m analysis.vetter_nam --phase eval --limit 1
-python -c "import pandas as pd; pd.set_option('display.width', 250); print(pd.read_csv('pipeline_outputs/vetter/smoke/vetter_metrics.csv')[['run','test_lag','comparison','auc','lo','hi','mean_recording_auc','n_pos','n_neg']])"
+python -c "import pandas as pd; pd.set_option('display.width', 250); print(pd.read_csv('pipeline_outputs/vetter2/smoke/vetter_metrics.csv')[['run','test_lag','comparison','auc','lo','hi','mean_recording_auc','n_pos','n_neg']])"
 export STRIDE_SMOKE=$SPLIT
 python -u -m analysis.stride_sweep --phase check --cohort shhs2 --run v3w10
 python -u -m analysis.stride_sweep --phase score --cohort shhs2 --run v3w10 --workers 12 --limit 6 --val-nights 6
 python -u -m analysis.stride_sweep --phase events --run v3w10
-python -c "import pandas as pd; pd.set_option('display.width', 250); print(pd.read_csv('pipeline_outputs/stride/smoke/stride_events_v3w10.csv').drop(columns=['run','cohort']).round(3))"
+python -c "import pandas as pd; pd.set_option('display.width', 250); print(pd.read_csv('pipeline_outputs/stride2/smoke/stride_events_v3w10.csv').drop(columns=['run','cohort']).round(3))"
 STRIDE_THREADS=4 python -u -m analysis.stride_sweep --phase timing --cohort shhs2 --run v3w10 --nights 1 | tail -3

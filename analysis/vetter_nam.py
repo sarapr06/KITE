@@ -41,9 +41,9 @@ the within-stage AUC on sleep windows, and the strictest test (consolidated posi
 
 Outputs
   cache/vetter/<cohort>/<design>/<record>.npz                       preprocessed windows
-  pipeline_outputs/vetter/<run>/<cohort>/s<seed>/model.pt, train_log.csv
-  pipeline_outputs/vetter/predictions/<cohort>_<run>.parquet        seed-averaged test/val scores (+ logits)
-  pipeline_outputs/vetter/vetter_metrics.csv, vetter_windows.csv
+  pipeline_outputs/vetter2/<run>/<cohort>/s<seed>/model.pt, train_log.csv
+  pipeline_outputs/vetter2/predictions/<cohort>_<run>.parquet        seed-averaged test/val scores (+ logits)
+  pipeline_outputs/vetter2/vetter_metrics.csv, vetter_windows.csv
 
     python -m analysis.vetter_nam --phase build --cohort shhs2 --workers 180
     python -m analysis.vetter_nam --phase train --cohort shhs2 --run paper_lag15
@@ -69,14 +69,18 @@ from pipeline.io.annotations import parse_hypnogram
 from pipeline.io.edf import find_channel, read_channel_fast, read_edf_header
 from pipeline.windows_v3 import _candidates, extract_windows_v3, stable_seed
 
-CACHE = PROJECT_ROOT / "cache" / "vetter"
-OUT = PROJECT_ROOT / "pipeline_outputs" / "vetter"
+# v2: airflow channel order fixed. cache/vetter and pipeline_outputs/vetter are the first run, which took the dead
+# SHHS1 "AIRFLOW" channel on about two thirds of visit-1 nights; kept unchanged.
+CACHE = PROJECT_ROOT / "cache" / "vetter2"
+OUT = PROJECT_ROOT / "pipeline_outputs" / "vetter2"
 PRED = OUT / "predictions"
 COHORTS = ("shhs1", "shhs2")
 SIGNALS = ("airflow", "effort", "hr", "spo2")
 RATE = {"airflow": 5, "effort": 5, "hr": 1, "spo2": 1}
 KERNEL = {"airflow": 17, "effort": 17, "hr": 11, "spo2": 11}
-CHANNELS = {"airflow": ["AIRFLOW", "NEW AIR", "New Air", "NEWAIR", "New A/F", "AUX"], "thorax": ["THOR RES"],
+# SHHS1 nights that carry "AIRFLOW" next to a second airflow label have a dead "AIRFLOW" channel (no breathing
+# rhythm, analysis.airflow_check); the second one is the airflow. SHHS2 has only "AIRFLOW", and it works.
+CHANNELS = {"airflow": ["NEW AIR", "New Air", "NEWAIR", "New A/F", "AUX", "AIRFLOW"], "thorax": ["THOR RES"],
             "abdomen": ["ABDO RES"], "hr": ["H.R.", "PR"], "spo2": ["SaO2", "SAO2", "SpO2"]}
 RANGES = {"hr": (50.0, 240.0), "spo2": (60.0, 100.0)}
 PAPER_W, AWAY = 30.0, 180.0

@@ -23,7 +23,7 @@ for c in shhs2 shhs1; do
   done
 done
 printf '%s\n' "${runs[@]}" | xargs -P 48 -L 1 sh -c \
-  'python -u -m analysis.vetter_nam --phase train --cohort $0 --run $1 --seeds $2 > /scratch/sarapr06/kite_logs/vetter_$0_$1_s$2.log 2>&1 \
+  'python -u -m analysis.vetter_nam --phase train --cohort $0 --run $1 --seeds $2 > /scratch/sarapr06/kite_logs/vetter2_$0_$1_s$2.log 2>&1 \
    && echo "ok $0 $1 s$2" || echo "FAILED $0 $1 s$2"'
 python -u -m analysis.vetter_nam --phase eval
 export STRIDE_THREADS=4
@@ -31,4 +31,5 @@ for c in shhs2 shhs1; do
   python -u -m analysis.stride_sweep --phase score --cohort $c --run v3w10 --workers 46
 done
 python -u -m analysis.stride_sweep --phase events --run v3w10
+python -u -m analysis.stride_sweep --phase chance --run v3w10 --workers 48
 python -u -m analysis.stride_sweep --phase timing --cohort shhs2 --run v3w10 --nights 3

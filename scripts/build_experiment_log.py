@@ -405,10 +405,10 @@ def source_learned() -> str:
 
 def vetter_entries() -> list[dict]:
     """E27 (Vetter et al. 2023 respiratory NAM on SHHS) and E28 (stride of the sliding window), when their tables exist."""
-    vm_path, ev_path = OUT / "vetter" / "vetter_metrics.csv", OUT / "stride" / "stride_events_v3w10.csv"
+    vm_path, ev_path = OUT / "vetter2" / "vetter_metrics.csv", OUT / "stride2" / "stride_events_v3w10.csv"
     if not vm_path.exists():
         return []
-    vm, vw = load(vm_path), load(OUT / "vetter" / "vetter_windows.csv")
+    vm, vw = load(vm_path), load(OUT / "vetter2" / "vetter_windows.csv")
     V = {"shhs1": "SHHS1", "shhs2": "SHHS2"}
     A, W, S = ("all windows (plain ROC-AUC)", "sleep windows, within stage",
                "strictest: consolidated, no event in previous 120 s")
@@ -440,7 +440,9 @@ def vetter_entries() -> list[dict]:
             "with one small CNN per signal, BCE, AdamW lr 1e-4, batch 64, 10 epochs, last epoch kept, per-recording "
             "class-balanced sampling. Their windows (30 s ending 0-150 s before onset, controls at least 3 min from any "
             "event) and our v3 windows (10 s and 30 s, at onset and half a window before); one-signal versions of both. "
-            "Three seeds averaged, v3 patient splits."
+            "Three seeds averaged, v3 patient splits. Airflow is read from the second airflow channel (NEW AIR, AUX and "
+            "variants) where an SHHS1 night has one: the channel labelled AIRFLOW on those nights carries no breathing "
+            "(analysis/airflow_check.py); 179 SHHS1 nights have only AIRFLOW."
         ),
         evaluation=("Plain AUC, within-stage AUC on sleep windows and the strictest test, person bootstrap B=1000, on the "
                     "test recordings of each visit."),
@@ -453,23 +455,32 @@ def vetter_entries() -> list[dict]:
             "event-prone stretches of the night rather than giving a warning. Their controls sit at least 3 min from any "
             "event, so their-design numbers are not comparable to v3 ones. On v3 windows the respiratory model is well "
             "above chin EMG at onset and still above it 5 s before, but drops by about 0.09-0.13 over those 5 s, so much of "
-            "the onset margin is the event itself starting. Airflow alone is much weaker on SHHS1 than SHHS2 (not yet "
-            "explained; SHHS1 records it under several channel labels)."
+            "the onset margin is the event itself starting. A first run took the SHHS1 channel labelled AIRFLOW, which on "
+            "most visit-1 nights that also carry NEW AIR or AUX is not airflow (breathing-band power 0.12 against "
+            "0.86-0.96, correlation with thorax 0.11 against 0.4-0.8); with the right channel airflow alone on SHHS1 "
+            "matches SHHS2, and the four-signal model moves by under 0.01 because effort carries it."
         ),
         status="current. Respiratory comparison for the chin-EMG results (E20-E26).",
-        source=("analysis/vetter_nam.py; scinet/vetter_train_job.sh; pipeline_outputs/vetter/vetter_metrics.csv; "
-                "pipeline_outputs/vetter/vetter_windows.csv"),
+        source=("analysis/vetter_nam.py; scinet/vetter_train_job.sh; pipeline_outputs/vetter2/vetter_metrics.csv; "
+                "pipeline_outputs/vetter2/vetter_windows.csv; analysis/airflow_check.py; pipeline_outputs/vetter/airflow_check.csv"),
     )
     if not ev_path.exists():
         return [e27]
     ev = load(ev_path)
-    ch_path = OUT / "stride" / "stride_chance_v3w10.csv"
+    ch_path = OUT / "stride2" / "stride_chance_v3w10.csv"
     ch = load(ch_path) if ch_path.exists() else []
-    tm = [r for r in load(OUT / "stride" / "stride_timing_v3w10_shhs2.csv") if r["threads"] == "1"]
+    tm = [r for r in load(OUT / "stride2" / "stride_timing_v3w10_shhs2.csv") if r["threads"] == "1"]
     e = lambda c, st, fa=10: pick(ev, cohort=c, stride_sec=str(float(st)), fa_target_per_h=str(float(fa)))
     cost = lambda st: sum(float(r["sec_per_hour"]) for r in tm if float(r["stride_sec"]) == st) / \
         sum(1 for r in tm if float(r["stride_sec"]) == st)
     lat = sum(float(r["latency_ms_one_window"]) for r in tm) / len(tm)
+    cn_path = OUT / "stride2" / "stride_timing_chin_shhs2.csv"
+    cn = [r for r in load(cn_path) if r["threads"] == "1"] if cn_path.exists() else []
+    ccost = lambda st: sum(float(r["sec_per_hour"]) for r in cn if float(r["stride_sec"]) == st) / \
+        sum(1 for r in cn if float(r["stride_sec"]) == st)
+    chin = (f" Chin EfficientNet-B0 (one model, 64x64 spectrogram): {ccost(0.1):.1f} s per hour at 0.1 s, "
+            f"{ccost(1):.2f} s at 1 s, {ccost(10):.2f} s at 10 s; one window "
+            f"{sum(float(r['latency_ms_one_window']) for r in cn) / len(cn):.1f} ms.") if cn else ""
 
     def res28(c):
         sens = ", ".join(f"{st:g} s {float(e(c, st)['sensitivity']):.3f}" for st in (0.1, 0.5, 1, 2, 5, 10))
@@ -499,33 +510,38 @@ def vetter_entries() -> list[dict]:
             "(analysis/stride_sweep.py). An alarm is an upward threshold crossing with a 30-s refractory period; an event "
             "counts as caught by an alarm in the 60 s before its onset. Chance level: each test night's score track "
             "shifted circularly against its own events (at least 10 min, 20 random shifts), so the alarms keep their "
-            "number and clustering but not their timing. Run time measured on 3 whole nights, 1 and 4 CPU threads."
+            "number and clustering but not their timing. Run time measured on 3 whole nights, 1 and 4 CPU threads, for "
+            "the respiratory model and for the chin EfficientNet (timed on 2,000 windows per stride and scaled; its "
+            "batched input checked equal to the training path)."
         ),
         evaluation=("Threshold set on the validation nights for 2, 5 and 10 false alarms per hour, applied to the test "
                     "nights; sensitivity for all and for isolated events (none in the previous 120 s), median lead time; "
                     "the same thresholds on the shifted tracks (mean and 2.5-97.5% range over shifts)."),
         result=("; ".join(res28(c) for c in V) + f". Compute on 1 thread, 3 models: {cost(0.1):.2f} s per hour of "
-                f"recording at 0.1 s, {cost(1):.2f} s at 1 s, {cost(10):.3f} s at 10 s; one window {lat:.1f} ms."),
+                f"recording at 0.1 s, {cost(1):.2f} s at 1 s, {cost(10):.3f} s at 10 s; one window {lat:.1f} ms." + chin),
         why=(
             "Consecutive windows at sub-second strides share almost all their samples, so the score barely changes "
-            "between them and the same alarms fire: sensitivity is flat from 0.1 s to 2 s and only 1-2.5 points lower at "
+            "between them and the same alarms fire: sensitivity is flat from 0.1 s to 2 s and only 1.5-3 points lower at "
             "10 s. Cost grows with the number of windows, ten-fold per ten-fold finer stride. A 1-s stride keeps the 0.1-s "
-            "detection at a tenth of the cost; for this small model even 0.1 s is cheap. Events are frequent, so blind "
+            "detection at a tenth of the cost; for this small model even 0.1 s is cheap. The chin EfficientNet costs about "
+            "six times as much as the three respiratory models together but stays far inside real time (a few ms per window against a 100-ms budget at "
+            "0.1 s). Events are frequent, so blind "
             "alarms at the same rate already catch about a quarter to a third of them. The model adds 0.13-0.16 on top "
             "of that for events overall (the lift too is flat down to 2 s), but on isolated events it is below chance: "
             "its alarms bunch up in event-dense stretches of the night and come less often than blind ones before an "
             "event that follows a quiet stretch. It knows when events cluster, not when the next one is coming."
         ),
-        status="current. Respiratory model only; the chin EfficientNet costs far more per window and is not yet timed.",
-        source=("analysis/stride_sweep.py; pipeline_outputs/stride/stride_events_v3w10.csv; "
-                "pipeline_outputs/stride/stride_chance_v3w10.csv; pipeline_outputs/stride/stride_timing_v3w10_shhs2.csv"),
+        status="current. Detection is for the respiratory model; run time for it and the chin EfficientNet.",
+        source=("analysis/stride_sweep.py; pipeline_outputs/stride2/stride_events_v3w10.csv; "
+                "pipeline_outputs/stride2/stride_chance_v3w10.csv; pipeline_outputs/stride2/stride_timing_v3w10_shhs2.csv; "
+                "pipeline_outputs/stride2/stride_timing_chin_shhs2.csv"),
     )
     return [e27, e28]
 
 
 def vetter_learned() -> str:
     """'What we learned' item 9 (E27, E28)."""
-    vm = load(OUT / "vetter" / "vetter_metrics.csv")
+    vm = load(OUT / "vetter2" / "vetter_metrics.csv")
     cm = load(OUT / "modality_ablation" / "cohorts" / "cohort_metrics.csv")
     S = "strictest: consolidated, no event in previous 120 s"
     a = lambda c, r, lag, cmp=S: float(pick(vm, cohort=c, run=r, test_lag=f"{float(lag):.1f}", comparison=cmp)["auc"])
@@ -535,14 +551,14 @@ def vetter_learned() -> str:
            f"{a('shhs1', 'paper_lag15', 15):.3f} and {a('shhs2', 'paper_lag15', 15):.3f} on the strictest test. On v3 "
            f"windows ending 5 s before onset it gives {a('shhs1', 'v3w10', 5):.3f} and {a('shhs2', 'v3w10', 5):.3f}, "
            f"against {emg('shhs1'):.3f} and {emg('shhs2'):.3f} for chin EMG; effort carries most of it (E27).")
-    ev_path = OUT / "stride" / "stride_events_v3w10.csv"
+    ev_path = OUT / "stride2" / "stride_events_v3w10.csv"
     if ev_path.exists():
         ev = load(ev_path)
         s = lambda c, st: float(pick(ev, cohort=c, stride_sec=str(float(st)), fa_target_per_h="10.0")["sensitivity"])
         out += (f" Moving the window every 1 s instead of every 0.1 s gives the same alarms (sensitivity at 10 false "
                 f"alarms/h {s('shhs1', 0.1):.3f} vs {s('shhs1', 1):.3f}, {s('shhs2', 0.1):.3f} vs {s('shhs2', 1):.3f}) at a "
                 f"tenth of the compute (E28).")
-    ch_path = OUT / "stride" / "stride_chance_v3w10.csv"
+    ch_path = OUT / "stride2" / "stride_chance_v3w10.csv"
     if ch_path.exists():
         ch = load(ch_path)
         g = lambda c, k: float(pick(ch, cohort=c, stride_sec="1.0", fa_target_per_h="10.0")[k])
@@ -1338,7 +1354,7 @@ def main() -> None:
         f"6. {horizon_learned()}",
         f"7. {gap_learned()}",
         *([f"8. {source_learned()}"] if (OUT / "signal_source" / "conditioned_auc.csv").exists() else []),
-        *([f"9. {vetter_learned()}"] if (OUT / "vetter" / "vetter_metrics.csv").exists() else []),
+        *([f"9. {vetter_learned()}"] if (OUT / "vetter2" / "vetter_metrics.csv").exists() else []),
         "",
     ]
     md_path = dest / "experiment_table.md"
