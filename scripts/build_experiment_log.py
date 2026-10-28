@@ -327,7 +327,7 @@ def extra_entries() -> list[dict]:
 
 
 def retrain_robustness_entry() -> dict | None:
-    """E25: other networks at 5 s, other gaps and extra seeds for EfficientNet (SHHS2)."""
+    """E25: other networks at 5 s, other gaps and extra seeds for EfficientNet (SHHS2, and SHHS1 once run)."""
     rt = OUT / "v3_retrain"
     if not (rt / "retrain_seeds.csv").exists():
         return None
@@ -338,49 +338,60 @@ def retrain_robustness_entry() -> dict | None:
     NET = {"efficientnet": "EfficientNet", "mobilenet": "MobileNet", "resnet50": "ResNet-50", "vgg16": "VGG-16",
            "dcnn_scalogram": "DCNN", "rf_mu": "random forest"}
     dci = lambda r: f"{float(r['change']):+.3f} [{float(r['lo']):+.3f} to {float(r['hi']):+.3f}]"
-    q = lambda **kw: pick(rp, cohort="shhs2", comparison=S, **kw)
-    nets = "; ".join(f"{lab} {float(r['auc_original']):.3f} -> {float(r['auc_retrained']):.3f} ({dci(r)})"
-                     for n, lab in NET.items()
-                     for r in [x for x in rp if x["cohort"] == "shhs2" and x["network"] == n and x["model"] == "h5"
-                               and x["reference"] == "orig" and x["test_set"] == "v3h5" and x["comparison"] == S])
-    seeds = lambda k: ", ".join(f"{float(r['auc']):.3f}" for r in sorted(
-        (x for x in sd if x["network"] == "efficientnet" and x["kind"] == k and x["test_set"] == "v3h5"),
-        key=lambda x: int(x["seed"]) % 42))
-    avg = q(network="efficientnet", model="h5_avg", reference="h0rerun_avg", test_set="v3h5")
-    gaps = "; ".join(f"{h} s {float(r['auc_original']):.3f} -> {float(r['auc_retrained']):.3f} ({dci(r)})"
-                     for h in (1, 10)
-                     for r in [x for x in rp if x["cohort"] == "shhs2" and x["network"] == "efficientnet"
-                               and x["model"] == f"h{h}" and x["reference"] == "orig" and x["test_set"] == f"v3h{h}"
-                               and x["comparison"] == S])
-    n_sig = sum(1 for x in rp if x["cohort"] == "shhs2" and x["model"] == "h5" and x["reference"] == "orig"
-                and x["test_set"] == "v3h5" and x["comparison"] == S and float(x["p_holm"]) < 0.05)
+    cohorts = [c for c in ("shhs1", "shhs2") if any(r["cohort"] == c and r["network"] != "efficientnet" for r in rp)]
+
+    def result(c: str) -> str:
+        nets = "; ".join(f"{lab} {float(r['auc_original']):.3f} -> {float(r['auc_retrained']):.3f} ({dci(r)})"
+                         for n, lab in NET.items()
+                         for r in [x for x in rp if x["cohort"] == c and x["network"] == n and x["model"] == "h5"
+                                   and x["reference"] == "orig" and x["test_set"] == "v3h5" and x["comparison"] == S])
+        seeds = lambda k: ", ".join(f"{float(r['auc']):.3f}" for r in sorted(
+            (x for x in sd if x["cohort"] == c and x["network"] == "efficientnet" and x["kind"] == k
+             and x["test_set"] == "v3h5"), key=lambda x: int(x["seed"]) % 42))
+        avg = pick(rp, cohort=c, comparison=S, network="efficientnet", model="h5_avg", reference="h0rerun_avg",
+                   test_set="v3h5")
+        gaps = "; ".join(f"{h} s {float(r['auc_original']):.3f} -> {float(r['auc_retrained']):.3f} ({dci(r)})"
+                         for h in (1, 10)
+                         for r in [x for x in rp if x["cohort"] == c and x["network"] == "efficientnet"
+                                   and x["model"] == f"h{h}" and x["reference"] == "orig" and x["test_set"] == f"v3h{h}"
+                                   and x["comparison"] == S])
+        n_sig = sum(1 for x in rp if x["cohort"] == c and x["model"] == "h5" and x["reference"] == "orig"
+                    and x["test_set"] == "v3h5" and x["comparison"] == S and float(x["p_holm"]) < 0.05)
+        return (f"{c.upper()}, strictest 5 s before, original -> re-trained 5 s early: {nets}. EfficientNet seeds "
+                f"(42, 1, 2), re-run: {seeds('h0rerun')}; trained 5 s early: {seeds('h5')}; seed-averaged difference "
+                f"{dci(avg)}. Other gaps: {gaps}. {n_sig} of the six 5-s differences pass Holm.")
+
     return dict(
         id="E25",
         date=mdate(rt / "retrain_seeds.csv"),
-        question="Does E23 hold for the other networks, other gaps and repeated training runs?",
+        question="Does E23 hold for the other networks, other gaps, repeated training runs and both visits?",
         what=(
-            "SHHS2, v3 recipe. All six chin-EMG models re-trained on windows ending 5 s before onset; EfficientNet "
-            "re-trained three times (seeds 42, 1, 2) both on the v3 windows (plain re-run) and on the 5-s windows; "
-            "EfficientNet re-trained on windows ending 1 s and 10 s before onset (analysis/retrain_cnn.py)."
+            f"{' and '.join(c.upper() for c in cohorts)}, v3 recipe. All six chin-EMG models re-trained on windows "
+            "ending 5 s before onset; EfficientNet re-trained three times (seeds 42, 1, 2) both on the v3 windows (plain "
+            "re-run) and on the 5-s windows; EfficientNet re-trained on windows ending 1 s and 10 s before onset "
+            "(analysis/retrain_cnn.py). SHHS1 was trained on SciNet Trillium (CPU; caches rebuilt there and identical to "
+            "the Mac's, scinet/retrain_shhs1.sh)."
         ),
         evaluation=(
             "Strictest within-stage AUC on the test windows at the trained gap; re-trained minus original on the same "
-            "windows, and seed-averaged 5-s runs minus seed-averaged re-runs, shared person bootstrap B=1000, Holm over "
-            "the file."
+            "windows, and seed-averaged 5-s runs minus seed-averaged re-runs, shared person bootstrap B=1000 per visit, "
+            "Holm over the file."
         ),
-        result=(
-            f"Strictest 5 s before, original -> re-trained 5 s early: {nets}. EfficientNet seeds (42, 1, 2), re-run: "
-            f"{seeds('h0rerun')}; trained 5 s early: {seeds('h5')}; seed-averaged difference {dci(avg)}. Other gaps: "
-            f"{gaps}. {n_sig} of the six 5-s differences pass Holm."
-        ),
+        result=" ".join(result(c) for c in cohorts),
         why=(
+            "On SHHS2 training on earlier windows lifts every CNN slightly (about +0.01 to +0.02, the same direction for "
+            "all, none significant after Holm; the random forest does not move). On SHHS1 the lift is gone: the "
+            "seed-averaged EfficientNet difference is about zero and the other networks scatter around zero (several "
+            "slightly lower). Every model stays near 0.55. No reproducible pre-onset signal in the chin EMG that training "
+            "for it can find."
+            if "shhs1" in cohorts else
             "Training on earlier windows lifts every CNN slightly (about +0.01 to +0.03, the same direction for all, none "
             "significant after Holm; the random forest does not move) and leaves them near 0.55. At most a small learnable "
             "pre-onset signal in the chin EMG, not a warning."
         ),
-        status="current. Closes the one-network, one-gap, one-run limitation of E23.",
+        status="current. Closes the one-network, one-gap, one-run and one-visit limitations of E23.",
         source=(
-            "analysis/retrain_cnn.py; pipeline_outputs/v3_retrain/retrain_paired.csv; "
+            "analysis/retrain_cnn.py; scinet/retrain_shhs1.sh; pipeline_outputs/v3_retrain/retrain_paired.csv; "
             "pipeline_outputs/v3_retrain/retrain_seeds.csv; pipeline_outputs/v3_retrain/retrain_metrics.csv"
         ),
     )

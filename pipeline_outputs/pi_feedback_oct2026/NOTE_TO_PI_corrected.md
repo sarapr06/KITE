@@ -71,9 +71,11 @@ Training for the warning. The networks above were trained on windows that end at
 earlier ones. We re-trained the chin network (EfficientNet) on windows that end 5 seconds before the event. In quiet
 sleep, 5 seconds before, it stayed at 0.55 on visit 1 and went from 0.53 to 0.55 on visit 2; simply re-training the original network
 moves it by about
-0.01. Repeating this on visit 2 for every network (and three times for EfficientNet, and at 1 and 10
-seconds), every image network gains a little at 5 seconds (0.01 to 0.02) and ends at 0.54 to
-0.55; none of the gains survives correction for multiple tests. The chin result does not depend on how the network was trained.
+0.01. Repeating this on both visits for every network (and three times for EfficientNet, and at 1 and
+10 seconds): on visit 2 every image network gains a little at 5 seconds (+0.01 to +0.02), on visit 1 none does
+(-0.01 to 0.00), and every network ends at 0.53 to 0.55;
+none of the changes survives correction for multiple tests.
+The chin result does not depend on how the network was trained.
 
 Controlling for brief awakenings. We changed how normal windows are picked: each event window is now paired with a
 normal window from the same sleep stage and the same recent history (for example, both just after a brief awakening).

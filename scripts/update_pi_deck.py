@@ -146,10 +146,14 @@ def checks_slide(prs) -> None:
                             & (rm.comparison == "all windows (plain ROC-AUC)")].auc.iloc[0]
     h1, h2, re2 = pr("shhs1", "h5", "v3h5"), pr("shhs2", "h5", "v3h5"), pr("shhs2", "h0rerun", "v3h5")
     c1, c2 = pr("shhs1", "ctx", "ctx"), pr("shhs2", "ctx", "ctx")
+    allp = pd.read_csv(rt / "retrain_paired.csv")
+    e5 = allp[(allp.model == "h5") & (allp.reference == "orig") & (allp.test_set == "v3h5") & (allp.comparison == STRICT)]
+    sgn = lambda x: "0.00" if round(x, 2) == 0 else f"{x:+.2f}"
+    span = lambda v: f"{sgn(e5[e5.cohort == v].change.min())} to {sgn(e5[e5.cohort == v].change.max())}"
     texts = [
         "Trained for the warning: we re-trained the chin network on windows that end 5 seconds before the event. "
         f"Quiet sleep, 5 seconds before: {move(h1)} (visit 1), {move(h2)} (visit 2). A plain re-run moves it by about "
-        f"{abs(re2.change):.2f}.",
+        f"{abs(re2.change):.2f}. Every network, both visits: {span('shhs2')} (visit 2), {span('shhs1')} (visit 1).",
         "Matched for awakenings: each event window is paired with a normal window from the same sleep stage and the "
         "same recent history (for example, both just after a brief awakening).",
         f"On those matched windows the original chin network falls from {aw('shhs1', 'orig', 'v3'):.2f} to "

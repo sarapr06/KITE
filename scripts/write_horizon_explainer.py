@@ -207,38 +207,46 @@ def main() -> None:
     seeds_csv = rt / "retrain_seeds.csv"
     e25_ready = (rp_all.network != "efficientnet").any() and seeds_csv.exists()
 
+    e25_vis = [v for v in VIS if ((rp_all.cohort == v) & (rp_all.network != "efficientnet")).any()]
+
     def e25_nets():
-        rows = ["| Network | Original, 5 s before | Trained 5 s early | Difference [95% CI] | Holm p |", "|---|---|---|---|---|"]
+        rows = ["| Network | Visit | Original, 5 s before | Trained 5 s early | Difference [95% CI] | Holm p |",
+                "|---|---|---|---|---|---|"]
         for n, l_ in NET.items():
-            r = rp_all[(rp_all.cohort == "shhs2") & (rp_all.network == n) & (rp_all.model == "h5") & (rp_all.reference == "orig")
-                       & (rp_all.test_set == "v3h5") & (rp_all.comparison == STRICT)]
-            if len(r):
-                r = r.iloc[0]
-                rows.append(f"| {l_} | {r.auc_original:.3f} | {r.auc_retrained:.3f} | {chg(r.change, r.lo, r.hi)} | {hp(r.p_holm)} |")
+            for v in e25_vis:
+                r = rp_all[(rp_all.cohort == v) & (rp_all.network == n) & (rp_all.model == "h5") & (rp_all.reference == "orig")
+                           & (rp_all.test_set == "v3h5") & (rp_all.comparison == STRICT)]
+                if len(r):
+                    r = r.iloc[0]
+                    rows.append(f"| {l_} | {VIS[v]} | {r.auc_original:.3f} | {r.auc_retrained:.3f} | "
+                                f"{chg(r.change, r.lo, r.hi)} | {hp(r.p_holm)} |")
         return "\n".join(rows)
 
     def e25_seeds():
         sd = pd.read_csv(seeds_csv)
-        sd = sd[(sd.cohort == "shhs2") & (sd.network == "efficientnet") & (sd.test_set == "v3h5")]
-        rows = ["| Training windows | Seed 42 | Seed 1 | Seed 2 |", "|---|---|---|---|"]
+        sd = sd[(sd.network == "efficientnet") & (sd.test_set == "v3h5")]
+        rows = ["| Training windows | Visit | Seed 42 | Seed 1 | Seed 2 |", "|---|---|---|---|---|"]
         for k, l_ in (("h0rerun", "Ending at the start (re-runs)"), ("h5", "Ending 5 s before")):
-            v = sd[sd.kind == k].set_index("seed").auc
-            rows.append(f"| {l_} | " + " | ".join(f"{v.get(x, float('nan')):.3f}" for x in (42, 1, 2)) + " |")
+            for v in e25_vis:
+                s = sd[(sd.cohort == v) & (sd.kind == k)].set_index("seed").auc
+                rows.append(f"| {l_} | {VIS[v]} | " + " | ".join(f"{s.get(x, float('nan')):.3f}" for x in (42, 1, 2)) + " |")
         return "\n".join(rows)
 
-    def e25_avg():
-        r = rp_all[(rp_all.network == "efficientnet") & (rp_all.model == "h5_avg") & (rp_all.reference == "h0rerun_avg")
-                   & (rp_all.test_set == "v3h5") & (rp_all.comparison == STRICT)].iloc[0]
+    def e25_avg(v):
+        r = rp_all[(rp_all.cohort == v) & (rp_all.network == "efficientnet") & (rp_all.model == "h5_avg")
+                   & (rp_all.reference == "h0rerun_avg") & (rp_all.test_set == "v3h5") & (rp_all.comparison == STRICT)].iloc[0]
         return f"{r.auc_original:.3f} vs {r.auc_retrained:.3f}, difference {chg(r.change, r.lo, r.hi)} (Holm p {hp(r.p_holm)})"
 
     def e25_gaps():
-        rows = ["| Gap | Original | Trained at that gap | Difference [95% CI] | Holm p |", "|---|---|---|---|---|"]
+        rows = ["| Gap | Visit | Original | Trained at that gap | Difference [95% CI] | Holm p |", "|---|---|---|---|---|---|"]
         for h in (1, 5, 10):
-            r = rp_all[(rp_all.cohort == "shhs2") & (rp_all.network == "efficientnet") & (rp_all.model == f"h{h}")
-                       & (rp_all.reference == "orig") & (rp_all.test_set == f"v3h{h}") & (rp_all.comparison == STRICT)]
-            if len(r):
-                r = r.iloc[0]
-                rows.append(f"| {h} s | {r.auc_original:.3f} | {r.auc_retrained:.3f} | {chg(r.change, r.lo, r.hi)} | {hp(r.p_holm)} |")
+            for v in e25_vis:
+                r = rp_all[(rp_all.cohort == v) & (rp_all.network == "efficientnet") & (rp_all.model == f"h{h}")
+                           & (rp_all.reference == "orig") & (rp_all.test_set == f"v3h{h}") & (rp_all.comparison == STRICT)]
+                if len(r):
+                    r = r.iloc[0]
+                    rows.append(f"| {h} s | {VIS[v]} | {r.auc_original:.3f} | {r.auc_retrained:.3f} | "
+                                f"{chg(r.change, r.lo, r.hi)} | {hp(r.p_holm)} |")
         return "\n".join(rows)
 
     ss = PROJECT_ROOT / "pipeline_outputs" / "signal_source"
@@ -544,9 +552,10 @@ arousals but does not find a better quiet-sleep signal (strictest change {ctx_ch
 
 {f"""### 6.8 More networks, more gaps, more training runs (E25)
 
-6.6 re-trained one network (EfficientNet) once, at one gap. Here, on visit 2: every network re-trained on windows
-ending 5 s before the start; EfficientNet re-trained three times (seeds) both ways; and EfficientNet re-trained at 1
-and 10 s. Strictest test, 5 s before:
+6.6 re-trained one network (EfficientNet) once, at one gap. Here, on {" and ".join(VIS[v].lower() for v in e25_vis)}:
+every network re-trained on windows ending 5 s before the start; EfficientNet re-trained three times (seeds) both ways;
+and EfficientNet re-trained at 1 and 10 s.{" Visit 1 was trained on the SciNet Trillium cluster (CPU) with window caches rebuilt there and checked against the Mac's." if "shhs1" in e25_vis else ""}
+Strictest test, 5 s before:
 
 {e25_nets()}
 
@@ -555,15 +564,13 @@ Three training runs of EfficientNet each way, strictest test 5 s before (each ru
 {e25_seeds()}
 
 Averaging the three runs' scores removes most of the run-to-run noise. Trained at the start vs trained 5 s early:
-{e25_avg()}.
+{"; ".join(f"{VIS[v].lower()} {e25_avg(v)}" for v in e25_vis)}.
 
 Other gaps (EfficientNet, tested at the same gap it was trained for):
 
 {e25_gaps()}
 
-Training on earlier windows lifts every image network a little (about 0.01-0.03, always upward, none significant after
-the Holm correction; the random forest does not move), so the chin EMG may hold a small pre-onset pattern that a model
-can learn when trained for it. Every network still ends near 0.55: not a usable warning.
+{"On visit 2 training on earlier windows lifts every image network a little (about 0.01-0.02, always upward, none significant after the Holm correction; the random forest does not move). On visit 1 that lift does not come back: the three-run average barely moves and the other networks scatter around zero, several slightly lower. So there is no reproducible pre-onset pattern in the chin EMG that training for it finds, and every network still ends near 0.55: not a usable warning." if "shhs1" in e25_vis else "Training on earlier windows lifts every image network a little (about 0.01-0.03, always upward, none significant after the Holm correction; the random forest does not move), so the chin EMG may hold a small pre-onset pattern that a model can learn when trained for it. Every network still ends near 0.55: not a usable warning."}
 """ if e25_ready else ""}
 ### 6.9 What the EEG and oxygen signal is, and unscored arousals (E26)
 
@@ -605,8 +612,8 @@ distance above 0.50 remains:
 
 ## 8. Limitations
 
-* **Re-training breadth.** Every network was re-trained at 5 s and EfficientNet at 1, 5 and 10 s with three seeds,
-  on visit 2; on visit 1 only EfficientNet at 5 s (one run) was re-trained.
+* **Re-training breadth.** Every network was re-trained at 5 s and EfficientNet also at 1 and 10 s, on both visits;
+  only EfficientNet (at the start and at 5 s) was run with three seeds, so the other networks are single runs.
 * **One way of scoring events.** SHHS hypopnea scoring rules and technicians' timing set where "the start" is; other
   datasets may differ.
 * **Hypopneas dominate** ({100 * hyp_share:.1f}% of the combined test positives), so apnea-specific statements are weak.
@@ -669,8 +676,9 @@ python -m analysis.retrain_cnn --phase build --cohort shhs1         # and shhs2
 python -m analysis.retrain_cnn --phase train --cohort shhs1 --variant h5   # ctx; h0rerun (shhs2)
 python -m analysis.retrain_cnn --phase score --cohort shhs1         # and shhs2
 python -m analysis.retrain_cnn --phase eval
-#   more networks, gaps and seeds on SHHS2 (E25): build --kinds h1 h10 (stft) and --kinds h5 --families scalogram features_mu,
+#   more networks, gaps and seeds (E25): build --kinds h1 h10 (stft) and --kinds h5 --families scalogram features_mu,
 #   train --model <m> --variant h5 | h1 | h10 | h0rerun_s1 | h5_s2 ..., score --model <m>, then eval
+#   (SHHS1 on SciNet Trillium: scinet/README.md, "SHHS1 retraining", ending with sbatch scinet/retrain_shhs1.sh)
 python -m analysis.signal_source --workers 6                        # E26
 ```
 

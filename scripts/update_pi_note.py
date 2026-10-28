@@ -83,10 +83,12 @@ is at chance. A published setup that uses 90 seconds of breathing to predict the
     h1, h2, re2 = pr("shhs1", "h5", "v3h5"), pr("shhs2", "h5", "v3h5"), pr("shhs2", "h0rerun", "v3h5")
     c1, c2 = pr("shhs1", "ctx", "ctx"), pr("shhs2", "ctx", "ctx")
     allp = pd.read_csv(rt / "retrain_paired.csv")
-    early5 = allp[(allp.cohort == "shhs2") & (allp.model == "h5") & (allp.reference == "orig") & (allp.test_set == "v3h5")
-              & (allp.comparison == STRICT) & (allp.network != "rf_mu")]
-    gain_lo, gain_hi = early5.change.min(), early5.change.max()
+    early5 = allp[(allp.model == "h5") & (allp.reference == "orig") & (allp.test_set == "v3h5")
+                  & (allp.comparison == STRICT) & (allp.network != "rf_mu")]
+    sgn = lambda x: "0.00" if round(x, 2) == 0 else f"{x:+.2f}"
+    gain = lambda v: f"{sgn(early5[early5.cohort == v].change.min())} to {sgn(early5[early5.cohort == v].change.max())}"
     end_lo, end_hi = early5.auc_retrained.min(), early5.auc_retrained.max()
+    n_holm = int((early5.p_holm < 0.05).sum())
 
     def went(r):
         a, b = f"{r.auc_original:.2f}", f"{r.auc_retrained:.2f}"
@@ -98,9 +100,11 @@ Training for the warning. The networks above were trained on windows that end at
 earlier ones. We re-trained the chin network (EfficientNet) on windows that end 5 seconds before the event. In quiet
 sleep, 5 seconds before, it {went(h1)} on visit 1 and {went(h2)} on visit 2; simply re-training the original network
 moves it by about
-{abs(re2.change):.2f}. Repeating this on visit 2 for every network (and three times for EfficientNet, and at 1 and 10
-seconds), every image network gains a little at 5 seconds ({gain_lo:.2f} to {gain_hi:.2f}) and ends at {end_lo:.2f} to
-{end_hi:.2f}; none of the gains survives correction for multiple tests. The chin result does not depend on how the network was trained.
+{abs(re2.change):.2f}. Repeating this on both visits for every network (and three times for EfficientNet, and at 1 and
+10 seconds): on visit 2 every image network gains a little at 5 seconds ({gain('shhs2')}), on visit 1 none does
+({gain('shhs1')}), and every network ends at {end_lo:.2f} to {end_hi:.2f};
+{"none of the changes survives" if n_holm == 0 else f"{n_holm} of the changes survive"} correction for multiple tests.
+The chin result does not depend on how the network was trained.
 
 Controlling for brief awakenings. We changed how normal windows are picked: each event window is now paired with a
 normal window from the same sleep stage and the same recent history (for example, both just after a brief awakening).

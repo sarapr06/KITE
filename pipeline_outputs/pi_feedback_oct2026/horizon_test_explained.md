@@ -297,7 +297,8 @@ model built for an early warning does better. Both models are scored on the same
 | Full set | Visit 1 | 0.680 | 0.704 | +0.024 [+0.016 to +0.032] | < 0.001 |
 | Full set | Visit 2 | 0.622 | 0.631 | +0.010 [+0.001 to +0.019] | 0.540 |
 | Chin EMG EfficientNet | Visit 1 | 0.551 | 0.549 | -0.003 [-0.010 to +0.004] | 1.000 |
-| Chin EMG EfficientNet | Visit 2 | 0.530 | 0.551 | +0.022 [+0.005 to +0.038] | 0.970 |
+| Chin EMG EfficientNet | Visit 2 | 0.530 | 0.551 | +0.022 [+0.005 to +0.038] | 1.000 |
+| EfficientNet, plain re-run (yardstick) | Visit 1 | 0.551 | 0.551 | -0.000 [-0.006 to +0.006] | 1.000 |
 | EfficientNet, plain re-run (yardstick) | Visit 2 | 0.530 | 0.536 | +0.006 [-0.004 to +0.016] | 1.000 |
 
 The last rows are the yardstick: re-training the chin EfficientNet with nothing changed moves the score by about this
@@ -340,40 +341,50 @@ arousals but does not find a better quiet-sleep signal (strictest change -0.020 
 
 ### 6.8 More networks, more gaps, more training runs (E25)
 
-6.6 re-trained one network (EfficientNet) once, at one gap. Here, on visit 2: every network re-trained on windows
-ending 5 s before the start; EfficientNet re-trained three times (seeds) both ways; and EfficientNet re-trained at 1
-and 10 s. Strictest test, 5 s before:
+6.6 re-trained one network (EfficientNet) once, at one gap. Here, on visit 1 and visit 2:
+every network re-trained on windows ending 5 s before the start; EfficientNet re-trained three times (seeds) both ways;
+and EfficientNet re-trained at 1 and 10 s. Visit 1 was trained on the SciNet Trillium cluster (CPU) with window caches rebuilt there and checked against the Mac's.
+Strictest test, 5 s before:
 
-| Network | Original, 5 s before | Trained 5 s early | Difference [95% CI] | Holm p |
-|---|---|---|---|---|
-| EfficientNet-B0 | 0.530 | 0.551 | +0.022 [+0.005 to +0.038] | 0.970 |
-| MobileNetV2 | 0.540 | 0.550 | +0.011 [-0.002 to +0.024] | 1.000 |
-| ResNet-50 | 0.533 | 0.550 | +0.017 [+0.002 to +0.033] | 1.000 |
-| VGG-16 | 0.527 | 0.545 | +0.018 [+0.002 to +0.033] | 1.000 |
-| DCNN (scalogram) | 0.533 | 0.550 | +0.016 [+0.005 to +0.029] | 0.612 |
-| Random forest | 0.539 | 0.541 | +0.002 [-0.009 to +0.014] | 1.000 |
+| Network | Visit | Original, 5 s before | Trained 5 s early | Difference [95% CI] | Holm p |
+|---|---|---|---|---|---|
+| EfficientNet-B0 | Visit 1 | 0.551 | 0.549 | -0.003 [-0.010 to +0.004] | 1.000 |
+| EfficientNet-B0 | Visit 2 | 0.530 | 0.551 | +0.022 [+0.005 to +0.038] | 1.000 |
+| MobileNetV2 | Visit 1 | 0.554 | 0.546 | -0.008 [-0.016 to -0.000] | 1.000 |
+| MobileNetV2 | Visit 2 | 0.540 | 0.550 | +0.011 [-0.002 to +0.024] | 1.000 |
+| ResNet-50 | Visit 1 | 0.558 | 0.554 | -0.004 [-0.013 to +0.005] | 1.000 |
+| ResNet-50 | Visit 2 | 0.533 | 0.550 | +0.017 [+0.002 to +0.033] | 1.000 |
+| VGG-16 | Visit 1 | 0.537 | 0.530 | -0.007 [-0.012 to -0.001] | 1.000 |
+| VGG-16 | Visit 2 | 0.527 | 0.545 | +0.018 [+0.002 to +0.033] | 1.000 |
+| DCNN (scalogram) | Visit 1 | 0.543 | 0.543 | +0.000 [-0.005 to +0.005] | 1.000 |
+| DCNN (scalogram) | Visit 2 | 0.533 | 0.550 | +0.016 [+0.005 to +0.029] | 1.000 |
+| Random forest | Visit 1 | 0.536 | 0.541 | +0.006 [-0.001 to +0.012] | 1.000 |
+| Random forest | Visit 2 | 0.539 | 0.541 | +0.002 [-0.009 to +0.014] | 1.000 |
 
 Three training runs of EfficientNet each way, strictest test 5 s before (each run scored alone):
 
-| Training windows | Seed 42 | Seed 1 | Seed 2 |
-|---|---|---|---|
-| Ending at the start (re-runs) | 0.536 | 0.530 | 0.542 |
-| Ending 5 s before | 0.551 | 0.552 | 0.542 |
+| Training windows | Visit | Seed 42 | Seed 1 | Seed 2 |
+|---|---|---|---|---|
+| Ending at the start (re-runs) | Visit 1 | 0.551 | 0.551 | 0.552 |
+| Ending at the start (re-runs) | Visit 2 | 0.536 | 0.530 | 0.542 |
+| Ending 5 s before | Visit 1 | 0.549 | 0.557 | 0.554 |
+| Ending 5 s before | Visit 2 | 0.551 | 0.552 | 0.542 |
 
 Averaging the three runs' scores removes most of the run-to-run noise. Trained at the start vs trained 5 s early:
-0.540 vs 0.552, difference +0.012 [-0.003 to +0.027] (Holm p 1.000).
+visit 1 0.553 vs 0.556, difference +0.003 [-0.003 to +0.009] (Holm p 1.000); visit 2 0.540 vs 0.552, difference +0.012 [-0.003 to +0.027] (Holm p 1.000).
 
 Other gaps (EfficientNet, tested at the same gap it was trained for):
 
-| Gap | Original | Trained at that gap | Difference [95% CI] | Holm p |
-|---|---|---|---|---|
-| 1 s | 0.539 | 0.554 | +0.016 [-0.001 to +0.032] | 1.000 |
-| 5 s | 0.530 | 0.551 | +0.022 [+0.005 to +0.038] | 0.970 |
-| 10 s | 0.522 | 0.548 | +0.026 [+0.007 to +0.042] | 0.226 |
+| Gap | Visit | Original | Trained at that gap | Difference [95% CI] | Holm p |
+|---|---|---|---|---|---|
+| 1 s | Visit 1 | 0.559 | 0.555 | -0.003 [-0.010 to +0.004] | 1.000 |
+| 1 s | Visit 2 | 0.539 | 0.554 | +0.016 [-0.001 to +0.032] | 1.000 |
+| 5 s | Visit 1 | 0.551 | 0.549 | -0.003 [-0.010 to +0.004] | 1.000 |
+| 5 s | Visit 2 | 0.530 | 0.551 | +0.022 [+0.005 to +0.038] | 1.000 |
+| 10 s | Visit 1 | 0.538 | 0.545 | +0.008 [-0.001 to +0.017] | 1.000 |
+| 10 s | Visit 2 | 0.522 | 0.548 | +0.026 [+0.007 to +0.042] | 0.452 |
 
-Training on earlier windows lifts every image network a little (about 0.01-0.03, always upward, none significant after
-the Holm correction; the random forest does not move), so the chin EMG may hold a small pre-onset pattern that a model
-can learn when trained for it. Every network still ends near 0.55: not a usable warning.
+On visit 2 training on earlier windows lifts every image network a little (about 0.01-0.02, always upward, none significant after the Holm correction; the random forest does not move). On visit 1 that lift does not come back: the three-run average barely moves and the other networks scatter around zero, several slightly lower. So there is no reproducible pre-onset pattern in the chin EMG that training for it finds, and every network still ends near 0.55: not a usable warning.
 
 ### 6.9 What the EEG and oxygen signal is, and unscored arousals (E26)
 
@@ -433,8 +444,8 @@ distance above 0.50 remains:
 
 ## 8. Limitations
 
-* **Re-training breadth.** Every network was re-trained at 5 s and EfficientNet at 1, 5 and 10 s with three seeds,
-  on visit 2; on visit 1 only EfficientNet at 5 s (one run) was re-trained.
+* **Re-training breadth.** Every network was re-trained at 5 s and EfficientNet also at 1 and 10 s, on both visits;
+  only EfficientNet (at the start and at 5 s) was run with three seeds, so the other networks are single runs.
 * **One way of scoring events.** SHHS hypopnea scoring rules and technicians' timing set where "the start" is; other
   datasets may differ.
 * **Hypopneas dominate** (94.2% of the combined test positives), so apnea-specific statements are weak.
@@ -497,8 +508,9 @@ python -m analysis.retrain_cnn --phase build --cohort shhs1         # and shhs2
 python -m analysis.retrain_cnn --phase train --cohort shhs1 --variant h5   # ctx; h0rerun (shhs2)
 python -m analysis.retrain_cnn --phase score --cohort shhs1         # and shhs2
 python -m analysis.retrain_cnn --phase eval
-#   more networks, gaps and seeds on SHHS2 (E25): build --kinds h1 h10 (stft) and --kinds h5 --families scalogram features_mu,
+#   more networks, gaps and seeds (E25): build --kinds h1 h10 (stft) and --kinds h5 --families scalogram features_mu,
 #   train --model <m> --variant h5 | h1 | h10 | h0rerun_s1 | h5_s2 ..., score --model <m>, then eval
+#   (SHHS1 on SciNet Trillium: scinet/README.md, "SHHS1 retraining", ending with sbatch scinet/retrain_shhs1.sh)
 python -m analysis.signal_source --workers 6                        # E26
 ```
 

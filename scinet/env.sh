@@ -6,3 +6,5 @@ export KITE=/project/def-azauft/sarapr06/kite
 export KITE_VENV=/project/def-azauft/sarapr06/venv
 source "$KITE_VENV/bin/activate"
 cd "$KITE"
+# Pretrained ImageNet weights (downloaded once on a login node; compute nodes have no internet and a read-only home)
+export TORCH_HOME=/project/def-azauft/sarapr06/torch
